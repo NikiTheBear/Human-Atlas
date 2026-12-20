@@ -135,6 +135,9 @@ export function save(state, { immediate = false } = {}) {
 }
 
 export function reset() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  lastSerialized = '';
   if (typeof localStorage === 'undefined') return emptyState();
   localStorage.removeItem(LS_KEY);
   localStorage.removeItem(LS_META);
