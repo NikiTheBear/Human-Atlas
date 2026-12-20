@@ -599,7 +599,7 @@ export function renderQuiz(root, ctx) {
   const volLabel = el('div', { class: 'quiz__vol' }, vol.isExpress
     ? [
       el('b', { text: vol.title }),
-      el('span', { text: 'EXPRESS · 28' }),
+      el('span', { text: `${vol.packId ? 'PACK' : 'EXPRESS'} · ${qs.length}` }),
     ]
     : [
       el('b', { text: vol.title }),

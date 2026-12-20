@@ -271,7 +271,7 @@ export function renderExpressResult(root, ctx) {
   const codeBox = el('div', { class: 'code-box', text: '' });
   const codeCard = el('div', { class: 'chart-card', style: { marginBottom: '18px' } });
   codeCard.appendChild(el('div', { class: 'chart-card__head' }, [
-    el('h3', { text: '把这 28 题带走' }),
+    el('h3', { text: `把这 ${vol.questions.length} 题带走` }),
     el('span', { class: 'chart-card__note', text: 'HA4- 存档码' }),
   ]));
   const codeBody = el('div', { class: 'chart-card__body' });
