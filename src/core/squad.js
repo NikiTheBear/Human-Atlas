@@ -220,7 +220,7 @@ export const COVER_DIMS = [
 
 /**
  * 每个人的强项是否被整个小队覆盖。
- * 「共同短板」= 所有人在这条轴上都低于 55。
+ * 「共同短板」= 所有人在这条轴上都低于 60。
  */
 export function coverage(members, DATA) {
   const dims = COVER_DIMS.slice();
