@@ -83,6 +83,13 @@ export function buildExpressVolume(DATA, EXPRESS, packId = null) {
       Object.keys(o.effects || {}).forEach((k) => dims.add(k));
     }
     Object.keys(q.effects || {}).forEach((k) => dims.add(k));
+    for (const it of q.items || []) {
+      if (it.dim) dims.add(it.dim);
+      Object.keys(it.effects || {}).forEach((k) => dims.add(k));
+    }
+    for (const v of q.values || []) {
+      Object.keys(v.effects || {}).forEach((k) => dims.add(k));
+    }
   }
 
   return {
