@@ -253,7 +253,7 @@ export function renderHub(root, ctx) {
 
   left.appendChild(el('div', { class: 'hub-hero__kicker' }, [
     el('span', { class: 'line' }),
-    el('span', { class: 'eyebrow', text: 'THE HUMAN ATLAS · V5.2' }),
+    el('span', { class: 'eyebrow', text: 'THE HUMAN ATLAS · V5.3' }),
   ]));
 
   left.appendChild(el('h1', {
