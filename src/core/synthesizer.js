@@ -576,7 +576,10 @@ export function buildVolumeReport(state, DATA, volId) {
 
   const qs = (vol.questions || []);
   const ans = state.answersByVolume?.[volId] || {};
-  const answered = qs.filter((q) => ans[q.id]?.value !== undefined);
+  const answered = qs.filter((q) => {
+    const rec = ans[q.id];
+    return Boolean(rec && !rec.draft && rec.value !== undefined && rec.value !== null);
+  });
 
   /* 分数底盘：state.computedScores。只有当它完全为空（例如只拿到 answersByVolume
      的原始态）时才现场融合一次，不重复计算。 */

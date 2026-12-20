@@ -2420,7 +2420,7 @@ function renderVolumeReport(root, ctx, volId) {
   const qbox = el('div', { style: { border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)', overflow: 'hidden' } });
   vol.questions.forEach((q, i) => {
     const a = ans[q.id];
-    if (!a) return;
+    if (!a || a.draft || a.value === undefined || a.value === null) return;
     const row = el('div', {
       style: {
         padding: '14px 18px',
