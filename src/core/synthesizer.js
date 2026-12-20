@@ -396,7 +396,7 @@ export function matchCrossRules(scores, mask, CROSS_RULES, completedVolumes = []
       .map((c) => ({
         dim: c.dim,
         name: c.dim === 'mask' ? '社会面具厚度' : null,
-        score: c.dim === 'mask' ? mask?.value : scores[c.dim],
+        score: c.dim === 'mask' ? (typeof mask === 'number' ? mask : mask?.value) : scores[c.dim],
       }))
       .filter((h) => Number.isFinite(h.score));
     out.push({ ...rule, hits });
