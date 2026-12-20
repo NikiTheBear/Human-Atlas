@@ -699,8 +699,8 @@ function renderResult(box, A, B, { DATA, col }) {
       },
     ));
     body.appendChild(el('div', { class: 'chart-legend' }, [
-      el('span', { style: { color: COL.a }, html: `<i></i>${nameA}` }),
-      el('span', { style: { color: COL.b }, html: `<i></i>${nameB}` }),
+      el('span', { style: { color: COL.a } }, [el('i'), nameA]),
+      el('span', { style: { color: COL.b } }, [el('i'), nameB]),
     ]));
     card.appendChild(body);
     box.appendChild(card);
