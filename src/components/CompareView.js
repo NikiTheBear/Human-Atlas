@@ -437,7 +437,7 @@ function renderResult(box, A, B, { DATA, col }) {
 
   const eco = scoreAllEcologies(A, B, res.dims, { a: A.maskIndex, b: B.maskIndex });
   const projectionDiffs = A._isProjection
-    ? (res.dims || [])
+    ? (res.rows || [])
       .filter((r) => Number.isFinite(r.a) && Number.isFinite(r.b))
       .map((r) => ({ ...r, signed: r.a - r.b, abs: Math.abs(r.a - r.b) }))
       .sort((x, y) => y.abs - x.abs)
@@ -1396,7 +1396,7 @@ function renderProjectionDeviation(res, A, B, DATA, precomputedDiffs = null, onE
     text: '按你猜错幅度最大排序（正值 = 你高估了 TA，负值 = 你低估了 TA）：',
   }));
 
-  const diffs = (precomputedDiffs || (res.dims || [])
+  const diffs = (precomputedDiffs || (res.rows || [])
     .filter((r) => Number.isFinite(r.a) && Number.isFinite(r.b))
     .map((r) => ({ ...r, signed: r.a - r.b, abs: Math.abs(r.a - r.b) }))
     .sort((x, y) => y.abs - x.abs))

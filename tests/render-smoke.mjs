@@ -690,11 +690,12 @@ async function runChecks(browser, base) {
   await sleep(400);
   const projInsight = await evalJson(`({
     hasInsight: !!document.querySelector('.cmp-proj__insight'),
+    rowCount: document.querySelectorAll('.cmp-proj__row').length,
     shareBtns: document.querySelectorAll('.cmp-share-bar button').length,
     projBtn: !!document.querySelector('.cmp-proj__insight button')
   })`);
   check('双人对比「我以为的 TA」投射抽屉可算出投射偏差透视且含战报按钮',
-    projFlow.qCount === 10 && projFlow.hasApply && projInsight.hasInsight && projInsight.shareBtns >= 2 && projInsight.projBtn,
+    projFlow.qCount === 10 && projFlow.hasApply && projInsight.hasInsight && projInsight.rowCount > 0 && projInsight.shareBtns >= 2 && projInsight.projBtn,
     JSON.stringify({ ...projFlow, ...projInsight }));
 
   // 战报图 Canvas PNG 真浏览器生成能力验证
