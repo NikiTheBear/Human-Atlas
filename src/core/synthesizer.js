@@ -80,7 +80,7 @@ export function resolveEffectiveComputed(state, DATA) {
     /* 虚拟桶不算「答过某卷」：它的分归属到真实卷，由 commitExpress 负责写回。
        若留在桶里，DATA.volumes['__express'] 是 undefined，不会产生任何归属，
        所以这里直接跳过即可。 */
-    if (v === '__express') continue;
+    if (v === '__express' || v.startsWith('__express_')) continue;
     if (bucket && Object.keys(bucket).length) localVols.add(v);
   }
   const liveOwnedDims = new Set();

@@ -19,7 +19,7 @@ import { ALL_VOLUMES } from './storage.js';
 export function activeVolumes(state) {
   const done = new Set(state?.completedVolumes || []);
   for (const [v, bucket] of Object.entries(state?.answersByVolume || {})) {
-    if (v === '__express') continue;
+    if (v === '__express' || v.startsWith('__express_')) continue;
     if (bucket && Object.keys(bucket).length) done.add(v);
   }
   return done;
