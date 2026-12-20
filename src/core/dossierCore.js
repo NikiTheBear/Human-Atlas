@@ -6,7 +6,7 @@
 
 import { round, clamp } from './utils.js';
 import {
-  readingBaseline, questionChars, isBlindPick, getTelemetry,
+  readingBaseline, questionChars, isBlindPick,
 } from './telemetry.js';
 
 const BYOK_META_KEY = 'human-atlas::byok::meta';
@@ -52,7 +52,7 @@ export function extractBehavioralEvidence(state = {}, volumes = {}, { limit = 3 
       const rec = ansMap[q.id];
       if (!rec || rec.draft || rec.value === undefined || rec.value === null) continue;
       answeredQs.push(q);
-      const tel = telemetry[q.id] || getTelemetry(state, q.id) || rec;
+      const tel = telemetry[q.id] || rec;
       const ms = Number(tel.ms ?? rec.ms) || 0;
       const changes = Number(tel.changes ?? rec.changes) || 0;
       const dirty = Boolean(tel.dirty);
