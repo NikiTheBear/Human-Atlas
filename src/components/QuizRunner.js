@@ -152,7 +152,8 @@ const SCALE_WORDS = [
 
 function renderStealthScale(q, value, onPick) {
   // 当前已选档位：唯一事实来源。悬停只做「预览」，不改这个值。
-  let selected = Number.isFinite(Number(value)) ? Number(value) : null;
+  const initNum = (value === null || value === undefined || value === '') ? NaN : Number(value);
+  let selected = Number.isFinite(initNum) && initNum >= 1 && initNum <= 7 ? initNum : null;
   let hovering = null;
 
   const wrap = el('div', { class: 'scale-wrap' });
