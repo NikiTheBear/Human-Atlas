@@ -32,7 +32,7 @@ const RADAR_PICKS = [
   ['mot_autonomy', '自主'],
   ['mot_security', '安全'],
   ['big5_order', '秩序'],
-  ['hsp_sensory', '敏惑'],
+  ['hsp_sensory', '敏感'],
   ['big5_assert', '表达'],
   ['light_kant', '原则'],
   ['dark_mach', '谋略'],
