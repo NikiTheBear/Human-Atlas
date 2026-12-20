@@ -145,7 +145,7 @@ export function renderExpressResult(root, ctx) {
     : null;
   const gifts = topGifts(scoreMap, DATA.mirrors, 3, zMap);
   const shadows = topShadows(scoreMap, DATA.mirrors, 3, zMap);
-  const maskVal = Number.isFinite(eff.mask) ? eff.mask : state.maskIndex;
+  const maskVal = Number.isFinite(eff.mask?.value) ? eff.mask.value : state.maskIndex;
 
   const stats = el('dl', { class: 'express-stats' });
   [
