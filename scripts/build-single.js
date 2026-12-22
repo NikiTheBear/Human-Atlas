@@ -151,6 +151,8 @@ const template = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 
 let html = template
   .replace(/\s*<link rel="stylesheet"[^>]*>/g, '')
+  .replace(/\s*<link rel="manifest"[^>]*>/g, '')
+  .replace(/\s*<!-- pwa-sw-start -->[\s\S]*?<!-- pwa-sw-end -->/g, '')
   .replace('</head>', () => `${styleBlock}\n</head>`)
   .replace(
     /\s*<script type="module" src="src\/main\.js"><\/script>/,

@@ -28,8 +28,12 @@ function copyDir(src, dest) {
 rmrf(DIST);
 fs.mkdirSync(DIST, { recursive: true });
 
-// 1. 入口
+// 1. 入口与 PWA 清单/图标
 fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(DIST, 'index.html'));
+for (const pwaFile of ['manifest.webmanifest', 'icon.svg']) {
+  const srcPwa = path.join(ROOT, pwaFile);
+  if (fs.existsSync(srcPwa)) fs.copyFileSync(srcPwa, path.join(DIST, pwaFile));
+}
 
 // 2. 样式
 copyDir(path.join(ROOT, 'styles'), path.join(DIST, 'styles'));
@@ -119,6 +123,12 @@ if (fs.existsSync(single)) {
 
   const n1 = stampHtml(path.join(DIST, 'index.html'));
   fs.copyFileSync(path.join(DIST, 'index.html'), path.join(DIST, '404.html'));
+  const swSrc = path.join(ROOT, 'sw.js');
+  if (fs.existsSync(swSrc)) {
+    const buildTag = hash8(fs.readFileSync(path.join(DIST, 'index.html')));
+    const swOut = fs.readFileSync(swSrc, 'utf8').replace(/__BUILD_HASH__/g, buildTag);
+    fs.writeFileSync(path.join(DIST, 'sw.js'), swOut, 'utf8');
+  }
   console.log(`[build] 资源指纹：${n1} 个 css/js + ${esmHashes.size} 个 ESM 模块已加 ?v=`);
 }
 

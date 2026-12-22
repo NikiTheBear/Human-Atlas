@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#9A7B45" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <title>人性全息图谱 · The Human Atlas</title>
     <meta
       name="description"
@@ -39,5 +41,14 @@
     </div>
     <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
     <script type="module" src="src/main.js"></script>
+    <!-- pwa-sw-start -->
+    <script>
+      if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+    </script>
+    <!-- pwa-sw-end -->
   </body>
 </html>

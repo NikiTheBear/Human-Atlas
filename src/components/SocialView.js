@@ -9,6 +9,7 @@ import { radarSvg } from '../viz/radarSvg.js';
 import { decodeSoulCode, encodeSoulCode, save, loadSavedPeers, savePeer } from '../core/storage.js';
 import { buildSquadPrompt } from '../core/dossierCore.js';
 import { downloadJohariPoster, downloadSquadPoster } from './Exporter.js';
+import { openQrDialog } from './Dialogs.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari,
   johariResult, aggregateJohariReplies, fillName,
@@ -124,6 +125,17 @@ export function renderJohari(root, ctx) {
           const ok = await copyText(jCode);
           toast(ok ? '已复制 HA4J- 短码' : '复制失败');
         },
+      }),
+      el('button', {
+        class: 'btn',
+        type: 'button',
+        text: '面对面扫码盲猜',
+        onclick: () => openQrDialog({
+          title: '印象盲盒 · 面对面扫码',
+          sub: isFile ? '离线单文件模式：扫码复制 HA4J- 印象码' : '朋友手机扫码即可直接盲猜 12 题',
+          text: isFile ? jCode : url,
+          note: '二维码由浏览器纯本地算法即时绘制，不经过任何外部服务器。',
+        }),
       }),
       el('a', { class: 'btn btn--ghost', href: '#/', text: '返回大厅' }),
     ]));

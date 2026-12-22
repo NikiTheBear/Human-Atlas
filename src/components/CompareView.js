@@ -14,6 +14,7 @@ import { computeAll } from '../core/scoring.js';
 import { compareStates, displayName } from '../core/comparator.js';
 import { buildComparePrompt } from '../core/dossierCore.js';
 import { downloadComparePoster } from './Exporter.js';
+import { openQrDialog } from './Dialogs.js';
 import { radarSvg } from '../viz/radarSvg.js';
 import { ecologySvg } from '../viz/ecologySvg.js';
 import {
@@ -435,6 +436,22 @@ export function renderCompare(root, ctx) {
         const inviteUrl = `${location.origin}${location.pathname}#/compare?with=${encodeURIComponent(selfCode)}`;
         const ok = await copyText(inviteUrl);
         toast(ok ? '已复制合盘邀约链接，发给 TA 点开即可合盘' : '复制失败，请手动复制');
+      },
+    }) : null,
+    selfHasData ? el('button', {
+      class: 'btn',
+      type: 'button',
+      text: '扫码邀约合盘',
+      onclick: () => {
+        const qrText = isFileProto
+          ? selfCode
+          : `${location.origin}${location.pathname}#/compare?with=${encodeURIComponent(selfCode)}`;
+        openQrDialog({
+          title: '双人合盘 · 面对面扫码',
+          sub: isFileProto ? '离线模式：对方扫码复制你的 HA4 存档码' : '对方手机扫码即可自动载入你的档案并开启合盘',
+          text: qrText,
+          note: '全本地生成标准二维码，数据绝不经过服务器。',
+        });
       },
     }) : null,
     el('button', {

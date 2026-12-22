@@ -3,6 +3,7 @@
    ============================================================ */
 
 import { el, copyText, toast } from '../core/utils.js';
+import { qrSvg } from '../viz/qrSvg.js';
 
 let activeScrim = null;
 let activeEscHandler = null;
@@ -196,10 +197,44 @@ export function openSoulDialog(code, state, totalVolumes = 16) {
     el('span', { class: 'chip', text: `${code.length} 字符` }),
   ]);
 
+  const qrBox = el('div', { class: 'qr-panel', style: { display: 'none' } });
+  let qrBuilt = false;
+  const qrToggleBtn = el('button', {
+    class: 'btn btn--ghost',
+    type: 'button',
+    text: '显示二维码',
+    onclick: () => {
+      const open = qrBox.style.display === 'none';
+      if (open && !qrBuilt) {
+        const isWeb = typeof location !== 'undefined' && location.protocol !== 'file:';
+        const qrPayload = isWeb
+          ? `${location.origin}${location.pathname}#/compare?with=${encodeURIComponent(code)}`
+          : code;
+        const node = qrSvg(qrPayload, { sizePx: 224, ariaLabel: '灵魂存档码二维码' });
+        qrBox.innerHTML = '';
+        if (node) {
+          qrBox.appendChild(node);
+          qrBox.appendChild(el('p', {
+            class: 'qr-panel__hint',
+            text: isWeb
+              ? '对方微信/相机扫码可直接打开与你的双人合盘邀约（全本地生成，零联网）。'
+              : '离线单文件模式：二维码内容为你的 HA4- 存档短码，扫码复制即可导入。',
+          }));
+        } else {
+          qrBox.appendChild(el('p', { class: 'qr-panel__hint', text: '内容过长，请使用复制存档码。' }));
+        }
+        qrBuilt = true;
+      }
+      qrBox.style.display = open ? 'flex' : 'none';
+      qrToggleBtn.textContent = open ? '收起二维码' : '显示二维码';
+    },
+  });
+
   const body = el('div', {}, [
     el('label', { class: 'field-label', text: '灵魂存档码' }),
     box,
     stats,
+    qrBox,
     el('p', {
       class: 'notice',
       html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>可直接粘贴到微信 / 备忘录。在另一台设备打开本站，点「导入存档」把它粘进去，即可继续。</span>',
@@ -227,6 +262,37 @@ export function openSoulDialog(code, state, totalVolumes = 16) {
     title: '灵魂存档码',
     sub: '这段字符串包含你的得分向量、面具指数与核心价值排序。它不含答案原文。',
     body,
+    foot: [
+      el('button', { class: 'btn', type: 'button', text: '关闭', onclick: closeDialog }),
+      qrToggleBtn,
+      copyBtn,
+    ],
+  });
+}
+
+/* ------------------------------------------------------------
+   面对面扫码二维码弹窗（合盘邀约 / 印象盲盒通用）
+   ------------------------------------------------------------ */
+
+export function openQrDialog({ title = '面对面扫码', sub = '', text = '', note = '' }) {
+  const node = qrSvg(text, { sizePx: 244, ariaLabel: title });
+  const qrWrap = el('div', { class: 'qr-panel', style: { display: 'flex' } }, [
+    node || el('p', { class: 'qr-panel__hint', text: '当前内容超出二维码容量，请改为复制文本。' }),
+    note ? el('p', { class: 'qr-panel__hint', text: note }) : null,
+  ]);
+  const copyBtn = el('button', {
+    class: 'btn btn--solid',
+    type: 'button',
+    text: '复制内容',
+    onclick: async () => {
+      const ok = await copyText(text);
+      toast(ok ? '已复制到剪贴板' : '复制失败，请手动复制');
+    },
+  });
+  return openDialog({
+    title,
+    sub,
+    body: qrWrap,
     foot: [
       el('button', { class: 'btn', type: 'button', text: '关闭', onclick: closeDialog }),
       copyBtn,

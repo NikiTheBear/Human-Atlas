@@ -1,0 +1,19 @@
+{
+  "name": "人性全息图谱 · The Human Atlas",
+  "short_name": "人性全息图谱",
+  "description": "十六卷分卷式潜行心理测评。双面镜视角、跨卷读心、社会面具厚度测算与关系生态位合盘，纯前端本地运算。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#9A7B45",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
