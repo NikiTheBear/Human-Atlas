@@ -7087,3 +7087,124 @@ button.peer-chip.peer-chip__pick {
   display: grid;
   gap: 10px;
 }
+
+/* ---------- Wave 2 · 关系实验室子导航、封面快捷条、仪表盘双 Tab ---------- */
+.social-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.social-subnav__tab {
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: background 0.2s, color 0.2s;
+}
+
+.social-subnav__tab:hover {
+  color: var(--text-primary);
+}
+
+.social-subnav__tab.is-on {
+  background: var(--bg-card);
+  color: var(--gold);
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+}
+
+.cover-quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-hair);
+}
+
+.dash-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.dash-tab {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.dash-tab.is-on {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+  color: var(--gold);
+  font-weight: 500;
+}
+
+.dash-pane {
+  display: none;
+}
+
+.dash-pane.is-on {
+  display: block;
+}
+
+.exp-typo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.exp-typo-card {
+  display: block;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--vc, var(--gold));
+  background: var(--bg-card);
+  text-decoration: none;
+  transition: transform 0.2s, border-color 0.2s;
+}
+
+.exp-typo-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--vc, var(--gold));
+}
+
+.exp-typo-card__vol {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--vc, var(--gold));
+  margin-bottom: 4px;
+}
+
+.exp-typo-card b {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.exp-typo-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}

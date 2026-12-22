@@ -226,6 +226,12 @@ export function renderCompare(root, ctx) {
   const wrap = el('div');
   root.appendChild(wrap);
 
+  wrap.appendChild(el('nav', { class: 'social-subnav', 'aria-label': '关系实验室子导航' }, [
+    el('a', { class: 'social-subnav__tab is-on', href: '#/compare', text: '双人合盘 · 投射对照' }),
+    el('a', { class: 'social-subnav__tab', href: '#/johari', text: '印象盲盒 · 乔哈里窗' }),
+    el('a', { class: 'social-subnav__tab', href: '#/squad', text: '群像星图 · 3–6 人小队' }),
+  ]));
+
   const totalQ = Object.values(DATA.volumes || {}).reduce((s, v) => s + (v.questions?.length || 0), 0);
   wrap.appendChild(el('div', { class: 'cmp-intro' }, [
     el('div', { class: 'eyebrow', style: { marginBottom: '14px' }, text: 'Soul Alignment · 双人对比' }),

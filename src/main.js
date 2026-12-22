@@ -177,7 +177,7 @@ function mountShell() {
     { href: '#/guide', label: '导览', key: 'guide' },
     { href: '#/', label: '卷宗大厅', key: 'hub' },
     { href: '#/report', label: '全息报告', key: 'report' },
-    { href: '#/compare', label: '双人对比', key: 'compare' },
+    { href: '#/compare', label: '关系实验室', key: 'compare' },
   ];
 
   navItems.forEach((it) => {
@@ -270,14 +270,16 @@ function render(route) {
     return;
   }
 
-  // 乔哈里窗 / 群像星图
+  // 乔哈里窗 / 群像星图（归属「关系实验室」导航）
   if (head === 'johari') {
+    setActiveNav('compare');
     root.className = 'page';
     renderJohari(root, { App, DATA, go });
     return;
   }
 
   if (head === 'squad') {
+    setActiveNav('compare');
     root.className = 'page';
     renderSquad(root, { App, DATA, go });
     return;
@@ -363,7 +365,11 @@ function render(route) {
     setActiveNav('compare');
     root.className = 'page';
     const query = route.query || {};
-    const inviteCode = query.with || (parts[1] && /^HA[34]-/i.test(parts[1]) ? decodeURIComponent(parts[1]) : '');
+    let decodedPart = '';
+    if (parts[1] && /^HA[34]-/i.test(parts[1])) {
+      try { decodedPart = decodeURIComponent(parts[1]); } catch { decodedPart = parts[1]; }
+    }
+    const inviteCode = query.with || decodedPart;
     if (head === 'join' && !inviteCode) {
       toast('本地离线模式下请直接在双人对比室粘贴 HA4- 存档码');
     }

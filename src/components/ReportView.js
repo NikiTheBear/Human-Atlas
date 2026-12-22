@@ -192,12 +192,26 @@ function dimTable(dims, MIRRORS) {
    报告内导航
    ------------------------------------------------------------ */
 
+function openFoldableSection(secId, focusSelector = null) {
+  const target = document.getElementById(secId);
+  if (!target) return;
+  const fold = target.querySelector('.rfold');
+  if (fold && !fold.classList.contains('is-open')) {
+    fold.classList.add('is-open');
+    const toggle = target.querySelector('.rfold__toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', 'true');
+  }
+  const focusEl = focusSelector ? document.querySelector(focusSelector) : target;
+  (focusEl || target).scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function reportNav(items) {
   const nav = el('div', { class: 'report-nav' });
   items.forEach((it, i) => {
     nav.appendChild(el('button', {
       class: i === 0 ? 'is-on' : '',
       type: 'button',
+      dataset: { target: it.id },
       text: it.label,
       onclick: (e) => {
         nav.querySelectorAll('button').forEach((b) => b.classList.remove('is-on'));
@@ -633,26 +647,70 @@ export function renderReport(root, ctx) {
     ]));
   }
 
+  /* 封面直达快捷栏：高频出口免翻 2000px */
+  cover.appendChild(el('div', { class: 'cover-quickbar', id: 'cover-quickbar' }, [
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--solid',
+      text: '导出战报卡',
+      onclick: () => openFoldableSection('r-export'),
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--gold',
+      text: 'AI 深度精读',
+      onclick: () => openFoldableSection('r-export', '#byok-panel'),
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--ghost',
+      text: '压力沙盒',
+      onclick: () => openFoldableSection('r-sandbox'),
+    }),
+    el('a', {
+      class: 'btn btn--xs btn--ghost',
+      href: '#/compare',
+      text: '关系实验室 →',
+    }),
+  ]));
+
   wrap.appendChild(cover);
 
-  /* ============ 章节导航 ============ */
-  const sections = [
-    { id: 'r-dash', label: '可视化仪表盘' },
-    { id: 'r-mirror', label: '双面镜' },
-    { id: 'r-cross', label: '跨卷读心' },
-    { id: 'r-dual', label: '双态推演' },
-    { id: 'r-sandbox', label: '压力沙盒' },
-    { id: 'r-parliament', label: '内在议会' },
-    { id: 'r-timeline', label: '时间胶囊' },
-    { id: 'r-archives', label: '分卷档案' },
-    { id: 'r-manual', label: '使用说明书' },
-    { id: 'r-export', label: '导出' },
-  ];
-  wrap.appendChild(reportNav(sections));
+  /* ============ 章节导航（末尾按实际渲染板块动态校准编号与显隐） ============ */
+  const navSlot = el('div', { class: 'report-nav-slot' });
+  wrap.appendChild(navSlot);
 
-  /* ============ 模块 3 · 可视化仪表盘 ============ */
+  /* ============ 模块 3 · 可视化仪表盘（双 Tab：本源图谱 Vol.1–8 / 破圈深水 Vol.9–16） ============ */
   const dash = el('section', { class: 'rsec', id: 'r-dash' });
-  dash.appendChild(sec('01', '多维可视化', '所有图表均由原生 SVG 绘制，无第三方图表库'));
+  dash.appendChild(sec('01', '多维可视化', '本源八卷与破圈深水八卷原生 SVG 图谱，无第三方图表库'));
+
+  const corePane = el('div', { class: 'dash-pane is-on', dataset: { pane: 'core' } });
+  const expPane = el('div', { class: 'dash-pane', dataset: { pane: 'expansion' } });
+
+  const expMeasuredCount = ['vol9', 'vol10', 'vol11', 'vol12', 'vol13', 'vol14', 'vol15', 'vol16']
+    .filter((vid) => (DATA.volumes[vid]?.dimensions || []).some((d) => Number.isFinite(report.scores[d]))).length;
+
+  const dashTabCore = el('button', {
+    type: 'button',
+    class: 'dash-tab is-on',
+    dataset: { dashTab: 'core' },
+    text: '第一辑 · 本源图谱（Vol.1–8）',
+    onclick: () => switchDashTab('core'),
+  });
+  const dashTabExp = el('button', {
+    type: 'button',
+    class: 'dash-tab',
+    dataset: { dashTab: 'expansion' },
+    text: `第二辑 · 破圈深水（Vol.9–16 · 已解锁 ${expMeasuredCount}/8）`,
+    onclick: () => switchDashTab('expansion'),
+  });
+  function switchDashTab(which) {
+    dashTabCore.classList.toggle('is-on', which === 'core');
+    dashTabExp.classList.toggle('is-on', which === 'expansion');
+    corePane.classList.toggle('is-on', which === 'core');
+    expPane.classList.toggle('is-on', which === 'expansion');
+  }
+  dash.appendChild(el('div', { class: 'dash-tabs', role: 'tablist' }, [dashTabCore, dashTabExp]));
 
   /* 蝶形图门禁：14 个维度（7 美德 + 7 原罪）必须全部测出。
      少一个就用 ?? 50 补点的话，那一行会变成一条贴中轴的假直线，
@@ -660,7 +718,7 @@ export function renderReport(root, ctx) {
   const butterflyDims = BUTTERFLY_PAIRS.flatMap((p) => [p.virtue, p.sin]);
   const missingButterfly = butterflyDims.filter((d) => !Number.isFinite(report.scores[d]));
   if (missingButterfly.length) {
-    dash.appendChild(chartLockCard({
+    corePane.appendChild(chartLockCard({
       title: '七美德 × 七原罪 · 双翼蝶形',
       note: 'Vol.1',
       need: '完成 Vol.1 光影圣殿',
@@ -684,8 +742,8 @@ export function renderReport(root, ctx) {
       bg: C.card,
     }));
     bcard.appendChild(bb);
-    dash.appendChild(bcard);
-    dash.appendChild(el('div', { style: { height: '18px' } }));
+    corePane.appendChild(bcard);
+    corePane.appendChild(el('div', { style: { height: '18px' } }));
   }
 
   // 雷达 + 光谱
@@ -944,7 +1002,171 @@ export function renderReport(root, ctx) {
     grid2.appendChild(mcard);
   }
 
-  dash.appendChild(grid2);
+  // Vol.3 光明三角 × 黑暗三角
+  const triadDims = ['light_humanism', 'light_kant', 'light_faith', 'dark_mach', 'dark_narc', 'dark_psycho'];
+  if (triadDims.filter((d) => Number.isFinite(report.scores[d])).length >= 4) {
+    const tcard = el('div', { class: 'chart-card' });
+    tcard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '光明三角 × 黑暗三角' }),
+      el('span', { class: 'chart-card__note', text: 'Vol.3' }),
+    ]));
+    const tb = el('div', { class: 'chart-card__body' });
+    tb.appendChild(triadSvg(report.scores, {
+      width: 520,
+      colorLight: C.vol2,
+      colorDark: C.vol1,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+    }));
+    tcard.appendChild(tb);
+    grid2.appendChild(tcard);
+  }
+
+  corePane.appendChild(grid2);
+  dash.appendChild(corePane);
+
+  /* ---------- 第二辑 · 破圈深水八卷图谱（Vol.9–16） ---------- */
+  const expGrid2 = el('div', { class: 'chart-grid-2' });
+
+  // Vol.9 荣格八维功能栈
+  const jungDims = ['jung_ni', 'jung_ne', 'jung_si', 'jung_se', 'jung_ti', 'jung_te', 'jung_fi', 'jung_fe'];
+  const missingJung = jungDims.filter((d) => !Number.isFinite(report.scores[d]));
+  if (missingJung.length === 0) {
+    const jcard = el('div', { class: 'chart-card' });
+    const hint = jungTypeHint(report.scores);
+    jcard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '荣格八维 · 认知功能栈' }),
+      el('span', { class: 'chart-card__note', text: hint ? `Vol.9 · ${hint}` : 'Vol.9' }),
+    ]));
+    const jb = el('div', { class: 'chart-card__body' });
+    jb.appendChild(jungStackSvg(report.scores, {
+      color: C.vol9 || C.gold,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+    }));
+    jcard.appendChild(jb);
+    expGrid2.appendChild(jcard);
+  } else {
+    expGrid2.appendChild(chartLockCard({
+      title: '荣格八维 · 认知功能栈',
+      note: 'Vol.9',
+      need: '完成 Vol.9 认知星盘',
+      missing: missingJung.length,
+      total: jungDims.length,
+    }));
+  }
+
+  // Vol.10 阵营九宫格
+  if (Number.isFinite(report.scores.dd_order) && Number.isFinite(report.scores.dd_good)) {
+    const hit = alignmentFrom(report.scores.dd_order, report.scores.dd_good);
+    const acard = el('div', { class: 'chart-card' });
+    acard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '阵营九宫格 · 秩序 × 良善' }),
+      el('span', { class: 'chart-card__note', text: hit ? `Vol.10 · ${hit.alignment.name}` : 'Vol.10' }),
+    ]));
+    const ab = el('div', { class: 'chart-card__body' });
+    ab.appendChild(alignmentSvg({ order: report.scores.dd_order, good: report.scores.dd_good }, {
+      width: 520,
+      color: C.vol10 || C.gold,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+      showDesc: true,
+    }));
+    acard.appendChild(ab);
+    expGrid2.appendChild(acard);
+  } else {
+    expGrid2.appendChild(chartLockCard({
+      title: '阵营九宫格 · 秩序 × 良善',
+      note: 'Vol.10',
+      need: '完成 Vol.10 秩序与混沌',
+      missing: [report.scores.dd_order, report.scores.dd_good].filter((v) => !Number.isFinite(v)).length,
+      total: 2,
+    }));
+  }
+
+  // Vol.16 HSP × HSS 神经边缘四象限
+  const hspVals = [report.scores.hsp_sensory, report.scores.hsp_emotional].filter(Number.isFinite);
+  const hssVals = [report.scores.hss_novelty, report.scores.hss_intensity].filter(Number.isFinite);
+  if (hspVals.length && hssVals.length) {
+    const hspAvg = hspVals.reduce((a, b) => a + b, 0) / hspVals.length;
+    const hssAvg = hssVals.reduce((a, b) => a + b, 0) / hssVals.length;
+    const nq = neuroOf(hspAvg, hssAvg);
+    const ncard = el('div', { class: 'chart-card' });
+    ncard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '神经边缘 · HSP × HSS' }),
+      el('span', { class: 'chart-card__note', text: nq ? `Vol.16 · ${nq.name}` : 'Vol.16' }),
+    ]));
+    const nb = el('div', { class: 'chart-card__body' });
+    nb.appendChild(matrixSvg({
+      x: hssAvg,
+      y: hspAvg,
+      xLabel: '刺激寻求 ← →',
+      yLabel: '感官敏锐 ← →',
+      xLo: '低寻求',
+      xHi: '高寻求',
+      yLo: '低敏',
+      yHi: '高敏',
+      quadrants: NEURO_QUADRANTS,
+      active: nq?.key,
+      pointLabel: nq?.name,
+    }, {
+      width: 480,
+      color: C.vol16 || C.gold,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+      ariaLabel: 'HSP 与 HSS 四象限',
+    }));
+    ncard.appendChild(nb);
+    expGrid2.appendChild(ncard);
+  } else {
+    expGrid2.appendChild(chartLockCard({
+      title: '神经边缘 · HSP × HSS',
+      note: 'Vol.16',
+      need: '完成 Vol.16 神经边缘',
+      missing: 4 - (hspVals.length + hssVals.length),
+      total: 4,
+    }));
+  }
+
+  expPane.appendChild(expGrid2);
+
+  // 破圈八卷单卷分型精炼卡
+  const expTypoCards = [];
+  ['vol9', 'vol10', 'vol11', 'vol12', 'vol13', 'vol14', 'vol15', 'vol16'].forEach((vid) => {
+    const vol = DATA.volumes[vid];
+    if (!vol) return;
+    const subScores = {};
+    (vol.dimensions || []).forEach((d) => {
+      if (Number.isFinite(report.scores[d])) subScores[d] = report.scores[d];
+    });
+    if (!Object.keys(subScores).length) return;
+    const typo = buildVolumeTypology(vid, subScores, report.zScores || {}, DATA.dimMap);
+    if (!typo) return;
+    expTypoCards.push(el('a', { class: 'exp-typo-card', href: `#/report/${vid}`, style: { '--vc': vol.theme_color } }, [
+      el('span', { class: 'exp-typo-card__vol', text: `VOL.${String(vol.index).padStart(2, '0')} · ${vol.title}` }),
+      el('b', { text: typo.title }),
+      el('p', { text: typo.tag || vol.subtitle }),
+    ]));
+  });
+  if (expTypoCards.length) {
+    expPane.appendChild(el('div', { class: 'exp-typo-grid' }, expTypoCards));
+  } else {
+    expPane.appendChild(el('div', { class: 'empty', style: { marginTop: '16px' } }, [
+      el('h3', { text: '破圈深水八卷尚未启封' }),
+      el('p', { text: '前往卷宗大厅切换「第二辑 · 破圈深水」，解锁荣格八维、阵营九宫格、童年剧本、金钱脚本与高敏四象限。' }),
+      el('a', { class: 'btn btn--sm', href: '#/', text: '去启封第二辑' }),
+    ]));
+  }
+
+  dash.appendChild(expPane);
   wrap.appendChild(dash);
 
   /* ============ 模块 2 · 双面镜 ============ */
@@ -1489,6 +1711,30 @@ export function renderReport(root, ctx) {
 
   foldableSection(expSec, { summary: '展开导出工作室' });
   wrap.appendChild(expSec);
+
+  /* ============ 动态章节编号 + 导航对齐（根治 ReportView/LabView 序号撞车） ============ */
+  const navLabels = {
+    'r-dash': '可视化仪表盘',
+    'r-mirror': '双面镜',
+    'r-cross': '跨卷读心',
+    'r-dual': '双态推演',
+    'r-mask-lab': '面具解剖',
+    'r-sandbox': '压力沙盒',
+    'r-parliament': '内在议会',
+    'r-timeline': '时间胶囊',
+    'r-archives': '分卷档案',
+    'r-manual': '使用说明书',
+    'r-export': '导出',
+  };
+  const liveSections = [];
+  Array.from(wrap.querySelectorAll(':scope > .rsec')).forEach((secNode, idx) => {
+    const noEl = secNode.querySelector('.rsec__no');
+    if (noEl) noEl.textContent = String(idx + 1).padStart(2, '0');
+    if (secNode.id && navLabels[secNode.id]) {
+      liveSections.push({ id: secNode.id, label: navLabels[secNode.id] });
+    }
+  });
+  navSlot.appendChild(reportNav(liveSections));
 
   /* ---------- 底部 ---------- */
   wrap.appendChild(el('div', { class: 'report-actions' }, [

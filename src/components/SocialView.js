@@ -34,7 +34,10 @@ export function renderJohari(root, ctx) {
   const parts = (location.hash || '').replace(/^#\//, '').split('/').filter(Boolean);
   // #/johari            → 发起（生成邀请链接）
   // #/johari/<HA4J码>    → 好友作答
-  const code = parts[1] && /^HA4J-/i.test(parts[1]) ? decodeURIComponent(parts[1]) : null;
+  let code = null;
+  if (parts[1] && /^HA4J-/i.test(parts[1])) {
+    try { code = decodeURIComponent(parts[1]); } catch { code = parts[1]; }
+  }
 
   root.classList.add('view');
   const wrap = el('div', { class: 'express-result' });
@@ -56,6 +59,12 @@ export function renderJohari(root, ctx) {
   }
 
   /* ---------- 发起模式 ---------- */
+  wrap.appendChild(el('nav', { class: 'social-subnav', 'aria-label': '关系实验室子导航' }, [
+    el('a', { class: 'social-subnav__tab', href: '#/compare', text: '双人合盘 · 投射对照' }),
+    el('a', { class: 'social-subnav__tab is-on', href: '#/johari', text: '印象盲盒 · 乔哈里窗' }),
+    el('a', { class: 'social-subnav__tab', href: '#/squad', text: '群像星图 · 3–6 人小队' }),
+  ]));
+
   const hero = el('div', { class: 'express-hero' });
   hero.appendChild(el('div', { class: 'express-hero__kicker', text: 'Johari · 印象盲盒' }));
   hero.appendChild(el('h1', { text: '别人眼中的你' }));
@@ -635,6 +644,12 @@ export function renderSquad(root, ctx) {
   root.classList.add('view');
   const wrap = el('div', { class: 'express-result' });
   root.appendChild(wrap);
+
+  wrap.appendChild(el('nav', { class: 'social-subnav', 'aria-label': '关系实验室子导航' }, [
+    el('a', { class: 'social-subnav__tab', href: '#/compare', text: '双人合盘 · 投射对照' }),
+    el('a', { class: 'social-subnav__tab', href: '#/johari', text: '印象盲盒 · 乔哈里窗' }),
+    el('a', { class: 'social-subnav__tab is-on', href: '#/squad', text: '群像星图 · 3–6 人小队' }),
+  ]));
 
   const hero = el('div', { class: 'express-hero' });
   hero.appendChild(el('div', { class: 'express-hero__kicker', text: 'Squad · 群像星图' }));
