@@ -550,7 +550,8 @@ export function renderQuiz(root, ctx) {
 
   // 自动切题：默认开启，可随时切换；回退修改时不触发
   const AUTO_KEY = 'human-atlas::autoAdvance';
-  let autoAdvance = localStorage.getItem(AUTO_KEY) !== '0';
+  let autoAdvance = true;
+  try { autoAdvance = localStorage.getItem(AUTO_KEY) !== '0'; } catch { /* 隐私模式忽略 */ }
   let advanceTimer = 0;
   let leaveTimer = 0;
 
@@ -590,7 +591,7 @@ export function renderQuiz(root, ctx) {
     type: 'button',
     'aria-label': '返回卷宗大厅',
     title: '返回大厅',
-    onclick: () => { commit({ advance: false }); nav('#/'); },
+    onclick: () => { commit({ advance: false }); persist(); nav('#/'); },
   });
   backToHub.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -642,6 +643,7 @@ export function renderQuiz(root, ctx) {
     text: '暂时离开',
     onclick: () => {
       commit({ advance: false });
+      persist();
       toast('进度已保存');
       nav('#/');
     },
@@ -658,7 +660,7 @@ export function renderQuiz(root, ctx) {
     text: autoAdvance ? '自动切题' : '手动确认',
     onclick: () => {
       autoAdvance = !autoAdvance;
-      localStorage.setItem(AUTO_KEY, autoAdvance ? '1' : '0');
+      try { localStorage.setItem(AUTO_KEY, autoAdvance ? '1' : '0'); } catch { /* 隐私模式忽略 */ }
       cancelAdvance();
       autoBtn.textContent = autoAdvance ? '自动切题' : '手动确认';
       autoBtn.classList.toggle('is-on', autoAdvance);
@@ -715,7 +717,7 @@ export function renderQuiz(root, ctx) {
     const a = answers();
     const rec = a[q.id];
 
-    const hasValue = rec && rec.value !== undefined
+    const hasValue = rec && !rec.draft && rec.value !== undefined
       && !(q.type === 'pyramid_top3' && (!Array.isArray(rec.value) || rec.value.length < 3))
       && !(q.type === 'budget_100' && (!rec.value || Object.values(rec.value).reduce((x, y) => x + Number(y || 0), 0) !== 100));
 
@@ -909,12 +911,10 @@ export function renderQuiz(root, ctx) {
         const total = Object.values(map).reduce((x, y) => x + Number(y || 0), 0);
         if (total === 100) setValue(q, { ...map });
         else {
-          // 未满 100 仅存草稿（不覆盖已完成的合法值，且计分/统计统一忽略 draft）
+          // 未满 100 实时降级为草稿：避免已满 100 后调低仍沿用旧值放行，计分/统计统一忽略 draft
           state.inProgress[volId] = { currentIdx: current, updatedAt: Date.now() };
           const a2 = answers();
-          if (!a2[q.id] || a2[q.id].draft || a2[q.id].value === undefined) {
-            a2[q.id] = { value: { ...map }, draft: true, ms: focus.net() };
-          }
+          a2[q.id] = { value: { ...map }, draft: true, ms: focus.net(), changes: changesInQuestion };
           persist();
         }
       }));
