@@ -9,11 +9,12 @@ import { DIMENSIONS, VOLUMES, MIRRORS, ARCHETYPES, CROSS_RULES, PAIR_RULES, DIM_
 import { computeAll, maskIndex, maskTierOf, tierOf } from '../src/core/scoring.js';
 import { encodeSoulCode, decodeSoulCode, mergeImportedState, SCHEMA_VERSION } from '../src/core/storage.js';
 import {
-  EXPRESS_BUCKET, buildExpressVolume, seedFromVolumes, commitExpress, resetExpress, expressProgress,
+  EXPRESS_BUCKET, buildExpressVolume, seedFromVolumes, commitExpress, resetExpress,
+  previewResetExpress, recommendNextVolumes, expressProgress,
 } from '../src/core/express.js';
 import {
   buildHolographicReport, matchArchetype, matchCrossRules, mirrorFor,
-  topGifts, topShadows, buildVolumeReport,
+  topGifts, topShadows, buildVolumeReport, dualState,
 } from '../src/core/synthesizer.js';
 import { compareStates } from '../src/core/comparator.js';
 import { buildVolumeTypology } from '../src/core/typology.js';
@@ -22,8 +23,11 @@ import {
 } from '../src/core/lab.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari, johariResult,
+  johariFromScores, aggregateJohariReplies,
 } from '../src/core/johari.js';
-import { assignRoles, affinityMatrix, coverage, squadCharter } from '../src/core/squad.js';
+import { assignRoles, affinityMatrix, coverage, squadCharter, roleMeta } from '../src/core/squad.js';
+import { SCALE_GUARD, buildComparePrompt, buildSquadPrompt } from '../src/core/dossierCore.js';
+import { ADAPTER_INTERFACE, LocalOnlyAdapter } from '../src/core/cloudAdapter.js';
 import { ALIGNMENTS, alignmentFrom } from '../src/viz/alignmentSvg.js';
 import {
   scoreAllEcologies, relationshipScript, subtextDecoder, chemistryBoard,
@@ -1070,6 +1074,87 @@ function tc7() {
     merged.answersByVolume.vol1.v1_q01.value === 6 && merged.answersByVolume.vol1.v1_q02.value === 'A');
   check('mergeImportedState 保留 telemetry 与 initialSnapshot',
     Boolean(merged.telemetry.v1_q02) && Boolean(merged.initialSnapshot.vol1));
+
+  // Wave 1 回归与 P0 内核校验
+  const emptyMaskMerged = mergeImportedState(emptyState('A'), emptyState('B'));
+  check('mergeImportedState 双方缺 maskIndex 时保持 null 而非 undefined',
+    emptyMaskMerged.maskIndex === null);
+
+  // 乔哈里回传码去空白 + 多好友共识与分歧榜
+  const selfJ = Object.fromEntries(JOHARI_DIMS.map((d, i) => [d, i % 2 ? 75 : 30]));
+  const f1Scores = Object.fromEntries(JOHARI_DIMS.map((d, i) => [d, i === 0 ? 100 : 66]));
+  const f2Scores = Object.fromEntries(JOHARI_DIMS.map((d, i) => [d, i === 0 ? 0 : 66]));
+  const jCodeSpaced = encodeJohari(f1Scores, '伴侣').replace(/(.{10})/g, '$1 \n ');
+  const decSpaced = decodeJohari(jCodeSpaced);
+  check('decodeJohari 容忍中间空白与换行', decSpaced.ok && decSpaced.scores[JOHARI_DIMS[0]] === 100);
+  const jFrom = johariFromScores(selfJ, f1Scores);
+  check('johariFromScores 四象限覆盖全部 12 维',
+    (jFrom.open.length + jFrom.blind.length + jFrom.facade.length + jFrom.unknown.length) === JOHARI_DIMS.length);
+  const agg = aggregateJohariReplies(selfJ, [
+    { name: '伴侣', relation: '伴侣', scores: f1Scores },
+    { name: '同事', relation: '同事', scores: f2Scores },
+  ]);
+  check('aggregateJohariReplies 计算多视角共识与情境分歧榜',
+    agg.count === 2 && Boolean(agg.consensus) && agg.divergences.length > 0 && agg.divergences[0].spread === 100,
+    `topSpread=${agg.divergences[0]?.spread}`);
+
+  // previewResetExpress 与 recommendNextVolumes
+  const ex2 = emptyState('preview');
+  answerVolume(ex2, 'vol7', 'extreme');
+  applyScores(ex2);
+  const relPack = buildExpressVolume(DATA, { questions: [] }, 'rel');
+  const prevReset = previewResetExpress(ex2, relPack, DATA);
+  check('previewResetExpress 精准识别会被退回归档的正卷（vol7）',
+    prevReset.downgradedVolumes.some((v) => v.volume_id === 'vol7') && prevReset.affectedAnswers >= 4,
+    `downgraded=${prevReset.downgradedVolumes.map((v) => v.volume_id).join(',')}`);
+  const recs = recommendNextVolumes(ex2, relPack, DATA, ex2.computedScores, {}, 2);
+  check('recommendNextVolumes 排除已完成卷并推荐来源未完成正卷',
+    recs.length === 2 && recs.every((r) => r.volume_id !== 'vol7') && recs.some((r) => r.volume_id === 'vol13' || r.volume_id === 'vol15'),
+    recs.map((r) => r.volume_id).join(','));
+
+  // dualState 兼容 zScores
+  const dsWithZ = dualState(selfJ, MIRRORS, null, Object.fromEntries(JOHARI_DIMS.map((d) => [d, 1.5])));
+  check('dualState 接收 zScores 正常返回顺境/高压文案',
+    Boolean(dsWithZ.flourish) && Boolean(dsWithZ.underPressure));
+
+  // 下放 SCALE_GUARD 与双人/群像 AI 密文
+  const stA = emptyState('A');
+  ['vol1', 'vol2', 'vol4'].forEach((v) => answerVolume(stA, v, 'extreme'));
+  applyScores(stA);
+  const stB = emptyState('B');
+  ['vol1', 'vol2', 'vol4'].forEach((v) => answerVolume(stB, v, 'sd'));
+  applyScores(stB);
+  const stC = emptyState('C');
+  ['vol1', 'vol2', 'vol4'].forEach((v) => answerVolume(stC, v, 'random'));
+  applyScores(stC);
+  const cmpRes = compareStates(stA, stB, DATA);
+  const cmpEco = scoreAllEcologies(stA, stB, cmpRes.dims, { a: stA.maskIndex, b: stB.maskIndex });
+  const cmpPrompt = buildComparePrompt({
+    res: cmpRes, eco: cmpEco, script: relationshipScript(stA, stB),
+    subtextA: subtextDecoder(stA, 'A'), subtextB: subtextDecoder(stB, 'B'),
+    board: chemistryBoard(stA, stB), nameA: 'A', nameB: 'B', A: stA, B: stB, dimMap: DATA.dimMap,
+  });
+  check('buildComparePrompt 注入 SCALE_GUARD 且无 undefined/NaN',
+    cmpPrompt.includes('81.1') && cmpPrompt.includes('50 是中性') && !/\b(?:undefined|NaN)\b/.test(cmpPrompt));
+
+  const sqMembers = [
+    { name: '甲', state: stA },
+    { name: '乙', state: stB },
+    { name: '丙', state: stC },
+  ];
+  const sqRoles = assignRoles(sqMembers, DATA);
+  const sqAff = affinityMatrix(sqMembers, DATA);
+  const sqCov = coverage(sqMembers, DATA);
+  const sqPrompt = buildSquadPrompt({
+    members: sqMembers, roles: sqRoles, roleMetaFn: roleMeta, aff: sqAff, cov: sqCov,
+    charter: squadCharter(sqMembers, sqRoles, sqCov.gaps),
+  });
+  check('buildSquadPrompt 注入 SCALE_GUARD 与生态位且无 undefined/NaN',
+    sqPrompt.includes('81.1') && sqPrompt.includes('生态位') && !/\b(?:undefined|NaN)\b/.test(sqPrompt));
+
+  // cloudAdapter 未来后端演进骨架完整保留
+  check('cloudAdapter 保留全部 4 项接口骨架',
+    ADAPTER_INTERFACE.length === 4 && ADAPTER_INTERFACE.every((m) => typeof LocalOnlyAdapter[m] === 'function'));
 }
 
 /* ------------------------------------------------------------

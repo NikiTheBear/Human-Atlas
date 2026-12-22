@@ -740,6 +740,144 @@ async function runChecks(browser, base) {
       && posterSmoke.cmpType === 'image/png' && posterSmoke.cmpSize > 10000,
     JSON.stringify(posterSmoke));
 
+  /* ============ 4.4b Wave 1 新功能真浏览器端到端冒烟 ============ */
+
+  // 1) budget_100 配满 100 后调低至 <100 实时回落草稿且禁止前进
+  await open('#/quiz/vol6');
+  const b100Guard = await evalJson(`(() => {
+    const sliders = [...document.querySelectorAll('.budget input[type="range"]')];
+    if (!sliders.length) return { ok: false };
+    sliders[0].value = '100';
+    sliders[0].dispatchEvent(new Event('input', { bubbles: true }));
+    const afterFull = window.HumanAtlas.App.state.answersByVolume?.vol6?.v6_q01;
+    sliders[0].value = '40';
+    sliders[0].dispatchEvent(new Event('input', { bubbles: true }));
+    const afterDrop = window.HumanAtlas.App.state.answersByVolume?.vol6?.v6_q01;
+    const nextBtn = [...document.querySelectorAll('.quiz__foot button')].find((b) => b.textContent.includes('下一题'));
+    if (nextBtn) nextBtn.click();
+    const stillQ1 = document.querySelector('.q-meta__no')?.textContent?.trim();
+    return { ok: true, fullNotDraft: !!afterFull && !afterFull.draft, dropIsDraft: !!afterDrop?.draft, stillQ1 };
+  })()`);
+  check('budget_100 配满 100 后调低会降级草稿并阻止前进',
+    b100Guard.ok && b100Guard.fullNotDraft && b100Guard.dropIsDraft && b100Guard.stillQ1 === 'Q 01',
+    JSON.stringify(b100Guard));
+
+  // 2) 乔哈里窗 HA4J 回传码导入 + 多好友聚合 + 盲盒战报按钮
+  await open('#/johari');
+  const johariWave1 = await evalJson(`(async () => {
+    const jmod = await import('/src/core/johari.js');
+    const c1 = jmod.encodeJohari(Object.fromEntries(jmod.JOHARI_DIMS.map((d, i) => [d, i === 0 ? 100 : 66])), '伴侣A');
+    const c2 = jmod.encodeJohari(Object.fromEntries(jmod.JOHARI_DIMS.map((d, i) => [d, i === 0 ? 0 : 66])), '同事B');
+    const inbox = document.querySelector('#johari-inbox');
+    const guestEntry = !!document.querySelector('#johari-guest-entry');
+    if (!inbox) return { ok: false, guestEntry };
+    const ta = inbox.querySelector('textarea');
+    const addBtn = [...inbox.querySelectorAll('button')].find((b) => b.textContent.includes('拆开并归档'));
+    ta.value = c1; addBtn.click();
+    ta.value = c2; addBtn.click();
+    return {
+      ok: true,
+      guestEntry,
+      tabCount: inbox.querySelectorAll('.johari-tab, .johari-tab-wrap').length,
+      divRows: inbox.querySelectorAll('.johari-div__row').length,
+      shareBtns: document.querySelectorAll('#johari-inbox-share button').length,
+    };
+  })()`);
+  check('乔哈里窗支持 2 位好友 HA4J 回传聚合、情境分歧榜与战报导出',
+    johariWave1.ok && johariWave1.guestEntry && johariWave1.tabCount >= 3 && johariWave1.divRows > 0 && johariWave1.shareBtns >= 2,
+    JSON.stringify(johariWave1));
+
+  // 3) 双人合盘邀约链接 #/compare?with=<CODE8> + 本地关系簿 + 双人 AI 精读密文
+  await open(`#/compare?with=${encodeURIComponent(CODE8)}`);
+  await sleep(300);
+  const cmpWave1 = await evalJson(`(() => {
+    const hasBanner = !!document.querySelector('#cmp-invite-banner');
+    const hasAi = !!document.querySelector('#cmp-ai-prompt');
+    const saveBtn = [...document.querySelectorAll('#cmp-peer-book button')].find((b) => b.textContent.includes('收藏'));
+    if (saveBtn && !saveBtn.disabled) saveBtn.click();
+    const peerChips = document.querySelectorAll('#cmp-peer-book .peer-chip').length;
+    return { hasBanner, hasAi, peerChips, resultLen: (document.querySelector('#cmp-result')?.innerText || '').length };
+  })()`);
+  check('双人邀约链接自动成盘，支持本地关系簿收藏与双人 AI 密文',
+    cmpWave1.hasBanner && cmpWave1.hasAi && cmpWave1.peerChips >= 1 && cmpWave1.resultLen > 120,
+    JSON.stringify(cmpWave1));
+
+  // 4) 群像星图预填本人 + 关系簿 + 群像战报与小队 AI 密文
+  await open('#/squad');
+  const squadWave1 = await evalJson(`(() => {
+    const tas = [...document.querySelectorAll('.squad-slot textarea')];
+    const selfFilled = tas[0] && tas[0].value.trim().startsWith('HA4-');
+    if (tas[1]) tas[1].value = ${JSON.stringify(CODE8)};
+    if (tas[2]) tas[2].value = ${JSON.stringify(CODE8)};
+    const genBtn = [...document.querySelectorAll('.squad-input button')].find((b) => b.textContent.includes('生成群像'));
+    if (genBtn) genBtn.click();
+    return {
+      selfFilled,
+      hasPeerBook: !!document.querySelector('#squad-peer-book'),
+      shareBtns: document.querySelectorAll('#squad-share-bar button').length,
+      hasAi: !!document.querySelector('#squad-ai-prompt'),
+    };
+  })()`);
+  check('群像星图自动预填本人档案并渲染战报卡与小队 AI 密文',
+    squadWave1.selfFilled && squadWave1.hasPeerBook && squadWave1.shareBtns >= 2 && squadWave1.hasAi,
+    JSON.stringify(squadWave1));
+
+  // 5) 微诊/极速简报：推荐下一卷 + 战报卡按钮 + 重做强确认退回弹窗
+  await open('#/express/pack/rel/result');
+  const expWave1 = await evalJson(`(() => {
+    const shareBtns = document.querySelectorAll('#express-share-bar button').length;
+    const nextCards = document.querySelectorAll('.express-next__item').length;
+    const redoBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('重做这'));
+    if (redoBtn) redoBtn.click();
+    const hasDialog = !!document.querySelector('.dialog');
+    const dialogText = document.querySelector('.dialog')?.innerText || '';
+    const closeBtn = document.querySelector('.dialog__x');
+    if (closeBtn) closeBtn.click();
+    return { shareBtns, nextCards, hasDialog, hasWarn: dialogText.includes('确认') };
+  })()`);
+  check('快诊简报具备战报卡按钮、推荐下一卷与重做强确认退回弹窗',
+    expWave1.shareBtns >= 2 && expWave1.nextCards >= 1 && expWave1.hasDialog && expWave1.hasWarn,
+    JSON.stringify(expWave1));
+
+  // 6) 新增三套战报卡真 Canvas PNG 导出验证（极速/快诊、乔哈里窗、群像星图）
+  const extraPosters = await evalJson(`(async () => {
+    const mod = await import('/src/components/Exporter.js');
+    const exBlob = await mod.exportExpressPoster({
+      title: '亲密与依恋剧本', packId: 'rel', nickname: 'Smoke', answered: 10, total: 10, dimCount: 16, maskVal: 42,
+      gifts: [{ gift_title: '温柔共情', gift_desc: '敏锐接住情绪', strength: 74 }],
+      shadows: [{ shadow_title: '过度揣测', shadow_desc: '容易反复确认', strength: 68 }],
+      dims: [{ id: 'att_anxiety', score: 72 }, { id: 'att_avoidance', score: 38 }],
+      dimMap: { att_anxiety: { name: '依恋焦虑' }, att_avoidance: { name: '依恋回避' } },
+    }, { theme: 'light' });
+    const jBlob = await mod.exportJohariPoster({
+      title: '多视角共识乔哈里窗', subtitle: '2 位好友均值',
+      res: { open: [{ dim: 'big5_order', self: 75, friend: 70 }], blind: [{ dim: 'sin_pride', self: 30, friend: 80 }], facade: [], unknown: [], agreement: 78 },
+      dimMap: { big5_order: { name: '秩序' }, sin_pride: { name: '自尊' } },
+    }, { theme: 'dark' });
+    const sqBlob = await mod.exportSquadPoster({
+      members: [{ name: '甲' }, { name: '乙' }, { name: '丙' }],
+      roles: [
+        { name: '甲', role: 'anchor', roleFit: 78 },
+        { name: '乙', role: 'igniter', roleFit: 74 },
+        { name: '丙', role: 'risk', roleFit: 71 },
+      ],
+      roleMetaFn: (id) => ({ name: id, desc: '角色描述' }),
+      aff: { matrix: [[100, 72, 65], [72, 100, 68], [65, 68, 100]], best: { i: 0, j: 1, score: 72 }, worst: { i: 0, j: 2, score: 65 } },
+      cov: { gaps: [{ name: '长远规划', max: 52, avg: 48 }], strong: [] },
+      charter: ['保持透明分工。', '定期复盘节奏。'],
+    }, { theme: 'light' });
+    return {
+      exSize: exBlob?.size || 0, exType: exBlob?.type,
+      jSize: jBlob?.size || 0, jType: jBlob?.type,
+      sqSize: sqBlob?.size || 0, sqType: sqBlob?.type,
+    };
+  })()`);
+  check('极速/快诊、乔哈里窗与群像星图三套新战报卡真 Canvas 可导出非空 PNG',
+    extraPosters.exType === 'image/png' && extraPosters.exSize > 10000
+      && extraPosters.jType === 'image/png' && extraPosters.jSize > 10000
+      && extraPosters.sqType === 'image/png' && extraPosters.sqSize > 10000,
+    JSON.stringify(extraPosters));
+
   /* ============ 4.5 页面无未捕获异常 ============ */
   const errs = (browser.cdp.events || [])
     .filter((e) => e.method === 'Runtime.exceptionThrown')
