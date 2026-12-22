@@ -7208,3 +7208,189 @@ button.peer-chip.peer-chip__pick {
   line-height: 1.65;
   color: var(--text-secondary);
 }
+
+/* ---------- Wave 2 · 面具解剖室 ---------- */
+.mask-anatomy__card {
+  padding: 20px 22px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.mask-anatomy__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mask-anatomy__head b {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  color: var(--text-primary);
+}
+
+.mask-anatomy__sub {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mask-bars {
+  display: grid;
+  gap: 14px;
+}
+
+.mask-bar__top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+  color: var(--text-primary);
+}
+
+.mask-bar__top b {
+  font-family: var(--font-serif);
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.mask-bar__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.mask-bar__track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--gold);
+}
+
+.mask-bar__desc {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mask-anatomy__diag {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border-left: 2px solid var(--gold);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.mirror-duel-list {
+  display: grid;
+  gap: 12px;
+}
+
+.mirror-duel {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hair);
+  background: var(--bg-inset);
+}
+
+.mirror-duel__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 10px;
+}
+
+.mirror-duel__gap {
+  font-size: 11.5px;
+  color: var(--vol1);
+  font-variant-numeric: tabular-nums;
+}
+
+.mirror-duel__cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.mirror-duel__side {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-hair);
+}
+
+.mirror-duel__side.is-dark {
+  border-left: 2px solid var(--vol1);
+}
+
+.mirror-duel__side.is-light {
+  border-left: 2px solid var(--vol2);
+}
+
+.mirror-duel__tag {
+  display: block;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.mirror-duel__q {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  line-height: 1.6;
+}
+
+.mirror-duel__a {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.scatter-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scatter-chart svg {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.scatter-inspect {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hair);
+}
+
+.scatter-inspect__top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.scatter-inspect__q {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.scatter-inspect__a {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

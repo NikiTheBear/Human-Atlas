@@ -11,7 +11,7 @@ import {
 } from '../core/synthesizer.js';
 import { buildVolumeTypology } from '../core/typology.js';
 import {
-  sandboxSection, parliamentSection, timelineSection,
+  sandboxSection, parliamentSection, timelineSection, maskAnatomySection,
 } from './LabView.js';
 import { pressureSandbox } from '../core/lab.js';
 import { tierOf, maskTierOf, layeredScores } from '../core/scoring.js';
@@ -1308,6 +1308,9 @@ export function renderReport(root, ctx) {
     faint: C.faint,
     dimName: (id) => DATA.dimMap[id]?.name || id,
   };
+
+  const maskLab = maskAnatomySection({ state: effState, report, DATA, colors: labColors });
+  if (maskLab) wrap.appendChild(maskLab);
 
   const sandbox = sandboxSection({ scores: report.scores, colors: labColors });
   if (sandbox) wrap.appendChild(sandbox);

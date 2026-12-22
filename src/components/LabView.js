@@ -7,9 +7,11 @@
 
 import { el, round, toast, formatDateShort } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
+import { telemetryScatterSvg } from '../viz/telemetryScatterSvg.js';
 import {
   pressureSandbox, stageOf, ENERGY_STAGES, innerParliament, timelineDiff,
 } from '../core/lab.js';
+import { extractTelemetryScatter, extractMirrorPairs } from '../core/dossierCore.js';
 import { decodeSoulCode, initialSnapshotOf } from '../core/storage.js';
 
 /* ------------------------------------------------------------
@@ -422,5 +424,213 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
   }
 
   sec.appendChild(body);
+  return sec;
+}
+
+/* ============================================================
+   4 · 面具解剖室（反自陈行为遥测可视化专章）
+   ============================================================ */
+
+export function maskAnatomySection({ state, report, DATA, colors }) {
+  const maskVal = report?.mask?.value;
+  const detail = state?.maskDetail || null;
+  const scatter = extractTelemetryScatter(state, DATA?.volumes || {});
+  const mirrorDuels = extractMirrorPairs(
+    state,
+    DATA?.volumes || {},
+    detail?.mirrorPairs || [],
+    DATA?.dimMap || {},
+    { limit: 4 },
+  );
+
+  if (!Number.isFinite(maskVal) && scatter.totalValid === 0 && !mirrorDuels.length) return null;
+
+  const sec = el('section', { class: 'rsec', id: 'r-mask-lab' });
+  sec.appendChild(labHead(
+    '05',
+    '面具解剖室',
+    '拆解社会面具厚度的三大反自陈分量，透视明暗镜像对撞与作答犹豫曲线',
+  ));
+
+  /* ---------- 1. 三分量拆解仪 ---------- */
+  const compCard = el('div', { class: 'mask-anatomy__card' });
+  const comps = [
+    {
+      key: 'dsd',
+      label: '社会期许偏移 · D_sd（权 35%）',
+      val: detail?.dsd,
+      desc: '在敏感题中倾向选更体面、更符合主流期待选项的程度。',
+    },
+    {
+      key: 'hlat',
+      label: '敏感题犹豫修饰 · H_lat（权 25%）',
+      val: detail?.hlat,
+      desc: '相对你个人阅读基线的超长停留与当场改选摇摆幅度。',
+    },
+    {
+      key: 'mirror',
+      label: '跨卷明暗镜像撕裂 · G_mirror（权 40%）',
+      val: detail?.mirror,
+      desc: '日常体面场景与高压/暗箱镜像题之间的真实回答落差。',
+    },
+  ];
+
+  const hasSub = comps.some((c) => Number.isFinite(c.val));
+  const headLine = el('div', { class: 'mask-anatomy__head' }, [
+    el('b', {
+      text: Number.isFinite(maskVal)
+        ? `综合社会面具厚度：${Math.round(maskVal)} / 100${report.mask?.tier?.name ? ` · ${report.mask.tier.name}` : ''}`
+        : '面具行为遥测剖面',
+    }),
+    el('span', {
+      class: 'mask-anatomy__sub',
+      text: scatter.baselineMsPerChar ? `个人阅读基线 ~${scatter.baselineMsPerChar} ms/字` : '基于当前档案计算',
+    }),
+  ]);
+  compCard.appendChild(headLine);
+
+  if (hasSub) {
+    const barList = el('div', { class: 'mask-bars' });
+    comps.forEach((c) => {
+      const v = Number.isFinite(c.val) ? Math.round(c.val) : null;
+      barList.appendChild(el('div', { class: 'mask-bar' }, [
+        el('div', { class: 'mask-bar__top' }, [
+          el('span', { text: c.label }),
+          el('b', { text: v === null ? '待解锁' : `${v} / 100` }),
+        ]),
+        el('div', { class: 'mask-bar__track' }, [
+          el('i', { style: { width: `${v === null ? 0 : Math.min(100, Math.max(0, v))}%` } }),
+        ]),
+        el('p', { class: 'mask-bar__desc', text: c.desc }),
+      ]));
+    });
+    compCard.appendChild(barList);
+
+    const ranked = comps.filter((c) => Number.isFinite(c.val)).sort((a, b) => b.val - a.val);
+    if (ranked.length) {
+      const topComp = ranked[0];
+      const diagMap = {
+        dsd: '你的面具主要由「主动选择体面」驱动——你在日常社交里很清楚什么回答更得体。',
+        hlat: '你的面具主要由「临场犹豫与自我审查」驱动——第一直觉和最终出口之间经过了二次加工。',
+        mirror: '你的面具主要由「明暗情境切换」驱动——顺境与高压暗箱里，你运行着两套不同策略。',
+      };
+      compCard.appendChild(el('p', { class: 'mask-anatomy__diag', text: diagMap[topComp.key] || '' }));
+    }
+  } else {
+    compCard.appendChild(el('p', {
+      class: 'sandbox__hint',
+      text: '当前档案仅含 HA4 分享码维度分与总面具指数，未携带本机逐题耗时与镜像原文；在本机完成正卷答题后，此处会自动展开三分量拆解、明暗镜像对撞台与犹豫散点图。',
+    }));
+  }
+  sec.appendChild(compCard);
+
+  /* ---------- 2. 明暗镜像对撞台 ---------- */
+  if (mirrorDuels.length) {
+    const duelBox = el('div', { class: 'mask-anatomy__card' });
+    duelBox.appendChild(el('div', { class: 'mask-anatomy__head' }, [
+      el('b', { text: '明暗镜像对撞台' }),
+      el('span', { class: 'mask-anatomy__sub', text: `同一心理轴在体面明线 vs 暗箱潜行题中的真实对照（Top ${mirrorDuels.length}）` }),
+    ]));
+    const grid = el('div', { class: 'mirror-duel-list' });
+    mirrorDuels.forEach((m) => {
+      grid.appendChild(el('div', { class: 'mirror-duel' }, [
+        el('div', { class: 'mirror-duel__head' }, [
+          el('b', { text: m.label }),
+          m.diff !== null ? el('span', { class: 'mirror-duel__gap', text: `落差 ${m.diff} 分` }) : null,
+        ]),
+        el('div', { class: 'mirror-duel__cols' }, [
+          el('div', { class: 'mirror-duel__side is-light' }, [
+            el('span', { class: 'mirror-duel__tag', text: `明线 · ${m.explicit.volTitle}` }),
+            el('p', { class: 'mirror-duel__q', text: m.explicit.prompt }),
+            el('div', { class: 'mirror-duel__a', text: `选择：${m.explicit.choice}` }),
+          ]),
+          el('div', { class: 'mirror-duel__side is-dark' }, [
+            el('span', { class: 'mirror-duel__tag', text: `潜行 · ${m.stealth.volTitle}` }),
+            el('p', { class: 'mirror-duel__q', text: m.stealth.prompt }),
+            el('div', { class: 'mirror-duel__a', text: `选择：${m.stealth.choice}` }),
+          ]),
+        ]),
+      ]));
+    });
+    duelBox.appendChild(grid);
+    sec.appendChild(duelBox);
+  }
+
+  /* ---------- 3. 作答犹豫散点图 ---------- */
+  if (scatter.totalValid >= 3) {
+    const scatCard = el('div', { class: 'mask-anatomy__card scatter-panel' });
+    let filterMode = 'all';
+
+    const filters = el('div', { class: 'scatter-filters' });
+    const filterDefs = [
+      { id: 'all', label: `全部样本（${scatter.totalValid}）` },
+      { id: 'slow', label: `超基线犹豫（${scatter.points.filter((p) => p.ratio >= 1.6).length}）` },
+      { id: 'changed', label: `当场改选（${scatter.points.filter((p) => p.changes > 0).length}）` },
+    ];
+    const chartWrap = el('div', { class: 'scatter-chart' });
+    const inspectBox = el('div', { class: 'scatter-inspect' }, [
+      el('span', { class: 'sandbox__hint', text: '点击散点图中的任一气泡，查看该题原文、耗时倍率与改选记录。' }),
+    ]);
+
+    function inspectPoint(pt) {
+      inspectBox.innerHTML = '';
+      inspectBox.appendChild(el('div', { class: 'scatter-inspect__top' }, [
+        el('b', { text: `[${pt.volTitle}] 耗时 ${(pt.ms / 1000).toFixed(1)}s（阅读基线 ${pt.ratio}×）` }),
+        pt.changes ? el('span', { class: 'telemetry-badge', text: `当场改选 ${pt.changes} 次` }) : null,
+      ]));
+      inspectBox.appendChild(el('p', { class: 'scatter-inspect__q', text: `「${pt.prompt}」` }));
+      inspectBox.appendChild(el('div', { class: 'scatter-inspect__a', text: `最终选择：${pt.choice}` }));
+    }
+
+    function paintScatter() {
+      const subset = filterMode === 'slow'
+        ? scatter.points.filter((p) => p.ratio >= 1.6)
+        : filterMode === 'changed'
+          ? scatter.points.filter((p) => p.changes > 0)
+          : scatter.points;
+      chartWrap.innerHTML = '';
+      chartWrap.appendChild(telemetryScatterSvg(
+        { baselineMsPerChar: scatter.baselineMsPerChar, points: subset },
+        {
+          width: 580,
+          height: 290,
+          colorText: colors.text,
+          colorMuted: colors.muted,
+          colorBorder: colors.border,
+          colorGold: colors.gold,
+          colorSin: colors.sin,
+          colorVirtue: colors.virtue,
+          bg: colors.card,
+          onSelect: inspectPoint,
+        },
+      ));
+    }
+
+    filterDefs.forEach((f) => {
+      const btn = el('button', {
+        type: 'button',
+        class: `johari-rel-pill${f.id === filterMode ? ' is-on' : ''}`,
+        text: f.label,
+        onclick: () => {
+          filterMode = f.id;
+          filters.querySelectorAll('button').forEach((b, i) => {
+            b.classList.toggle('is-on', filterDefs[i].id === filterMode);
+          });
+          paintScatter();
+        },
+      });
+      filters.appendChild(btn);
+    });
+
+    scatCard.appendChild(el('div', { class: 'mask-anatomy__head' }, [
+      el('b', { text: '作答行为犹豫散点图' }),
+      filters,
+    ]));
+    scatCard.appendChild(chartWrap);
+    scatCard.appendChild(inspectBox);
+    paintScatter();
+    sec.appendChild(scatCard);
+  }
+
   return sec;
 }

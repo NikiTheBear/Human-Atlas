@@ -154,6 +154,126 @@ export function extractBehavioralEvidence(state = {}, volumes = {}, { limit = 3 
 }
 
 /**
+ * 提取全部非脏作答样本的字数 × 耗时散点数据，供「面具解剖室」散点图渲染。
+ */
+export function extractTelemetryScatter(state = {}, volumes = {}) {
+  const answersByVolume = state.answersByVolume || {};
+  const telemetry = state.telemetry || {};
+  const answeredQs = [];
+  const raw = [];
+
+  for (const [vid, vol] of Object.entries(volumes || {})) {
+    const ansMap = answersByVolume[vid] || {};
+    for (const q of vol.questions || []) {
+      const rec = ansMap[q.id];
+      if (!rec || rec.draft || rec.value === undefined || rec.value === null) continue;
+      answeredQs.push(q);
+      const tel = telemetry[q.id] || rec;
+      const ms = Number(tel.ms ?? rec.ms) || 0;
+      const changes = Number(tel.changes ?? rec.changes) || 0;
+      if (tel.dirty || ms <= 0) continue;
+      raw.push({
+        q,
+        qid: q.id,
+        volId: vid,
+        volTitle: vol.title || vid,
+        prompt: q.prompt || '',
+        choice: formatChosenOption(q, rec.value),
+        ms,
+        changes,
+        isSensitive: Boolean(q.is_sensitive),
+        blind: isBlindPick(q, { ms }),
+      });
+    }
+  }
+
+  const baselineMsPerChar = round(readingBaseline({ telemetry }, answeredQs), 0);
+  const points = raw.map((r) => {
+    const chars = questionChars(r.q);
+    const expectedMs = Math.max(400, baselineMsPerChar * chars);
+    const ratio = round(r.ms / expectedMs, 2);
+    return {
+      qid: r.qid,
+      volId: r.volId,
+      volTitle: r.volTitle,
+      prompt: r.prompt,
+      choice: r.choice,
+      chars,
+      ms: r.ms,
+      expectedMs: Math.round(expectedMs),
+      ratio,
+      changes: r.changes,
+      isSensitive: r.isSensitive,
+      blind: r.blind,
+    };
+  });
+
+  return {
+    baselineMsPerChar,
+    totalValid: points.length,
+    points,
+  };
+}
+
+/**
+ * 提取「明线题 × 暗线/高压镜像题」成对作答实录，用于面具解剖室的明暗对撞展示。
+ */
+export function extractMirrorPairs(state = {}, volumes = {}, mirrorPairs = [], dimMap = {}, { limit = 5 } = {}) {
+  const answersByVolume = state.answersByVolume || {};
+  const explicitByKey = new Map();
+  const stealthByKey = new Map();
+
+  for (const [vid, vol] of Object.entries(volumes || {})) {
+    const ansMap = answersByVolume[vid] || {};
+    for (const q of vol.questions || []) {
+      const key = q.mirror_key || '';
+      if (!key) continue;
+      const rec = ansMap[q.id];
+      if (!rec || rec.draft || rec.value === undefined || rec.value === null) continue;
+      const item = {
+        qid: q.id,
+        volId: vid,
+        volTitle: vol.title || vid,
+        context: q.context || '',
+        prompt: q.prompt || '',
+        choice: formatChosenOption(q, rec.value),
+      };
+      if (q.layer === 'stealth') {
+        if (!stealthByKey.has(key)) stealthByKey.set(key, item);
+      } else if (vid !== 'vol8') {
+        if (!explicitByKey.has(key)) explicitByKey.set(key, item);
+      }
+    }
+  }
+
+  const diffMap = new Map();
+  for (const mp of mirrorPairs || []) {
+    if (mp?.mirrorKey) diffMap.set(mp.mirrorKey, mp);
+  }
+
+  const out = [];
+  for (const [key, stealth] of stealthByKey.entries()) {
+    const explicit = explicitByKey.get(key);
+    if (!explicit) continue;
+    const stat = diffMap.get(key);
+    const dims = stat?.dims || [];
+    const label = dims.length
+      ? dims.map((d) => dimMap?.[d]?.name || d).slice(0, 2).join(' × ')
+      : (dimMap?.[key]?.name || key);
+    out.push({
+      mirrorKey: key,
+      label,
+      diff: Number.isFinite(stat?.diff) ? round(stat.diff, 1) : null,
+      explicit,
+      stealth,
+    });
+  }
+
+  out.sort((a, b) => (b.diff ?? -1) - (a.diff ?? -1));
+  return out.slice(0, limit);
+}
+
+/**
  * 拼装面向大模型的确定性个人分析密文（含全维分、Z 尖峰、面具三分量、行为犹豫原文）。
  */
 export function buildStructuredPrompt(report, opt = {}) {
