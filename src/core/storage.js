@@ -478,7 +478,9 @@ export function mergeImportedState(currentState, importedState) {
   merged.computedScores = { ...(incoming.computedScores || {}), ...(base.computedScores || {}) };
   merged.zScores = { ...(incoming.zScores || {}), ...(base.zScores || {}) };
   merged.nickname = base.nickname || incoming.nickname || '';
-  merged.maskIndex = Number.isFinite(base.maskIndex) ? base.maskIndex : incoming.maskIndex;
+  merged.maskIndex = Number.isFinite(base.maskIndex)
+    ? base.maskIndex
+    : (Number.isFinite(incoming.maskIndex) ? incoming.maskIndex : null);
   if (!base.topValues?.length && incoming.topValues?.length) merged.topValues = incoming.topValues;
   return merged;
 }

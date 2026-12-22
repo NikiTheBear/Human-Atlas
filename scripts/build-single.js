@@ -151,12 +151,12 @@ const template = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 
 let html = template
   .replace(/\s*<link rel="stylesheet"[^>]*>/g, '')
-  .replace('</head>', `${styleBlock}\n</head>`)
+  .replace('</head>', () => `${styleBlock}\n</head>`)
   .replace(
     /\s*<script type="module" src="src\/main\.js"><\/script>/,
-    `\n<script>\n(function () {\n'use strict';\n\n${appCode}\n\n})();\n</script>`,
+    () => `\n<script>\n(function () {\n'use strict';\n\n${appCode}\n\n})();\n</script>`,
   )
-  .replace('</body>', `${guardScript}\n</body>`);
+  .replace('</body>', () => `${guardScript}\n</body>`);
 
 /* ---------- 语法自检：把内联代码单独拿出来让 Node 解析一遍 ---------- */
 

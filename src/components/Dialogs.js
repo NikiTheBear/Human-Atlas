@@ -5,8 +5,13 @@
 import { el, copyText, toast } from '../core/utils.js';
 
 let activeScrim = null;
+let activeEscHandler = null;
 
 export function closeDialog() {
+  if (activeEscHandler) {
+    window.removeEventListener('keydown', activeEscHandler);
+    activeEscHandler = null;
+  }
   if (activeScrim) {
     activeScrim.remove();
     activeScrim = null;
@@ -46,13 +51,12 @@ function openDialog({ title, sub, body, foot, wide = false }) {
   document.body.style.overflow = 'hidden';
   activeScrim = scrim;
 
-  const onKey = (e) => {
+  activeEscHandler = (e) => {
     if (e.key === 'Escape') {
       closeDialog();
-      window.removeEventListener('keydown', onKey);
     }
   };
-  window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', activeEscHandler);
 
   return { scrim, dlg };
 }

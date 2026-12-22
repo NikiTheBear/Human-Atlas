@@ -152,13 +152,17 @@ let toastTimer = 0;
 export function toast(message, ms = 2400) {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
+  while (stack.children.length >= 4) {
+    stack.firstElementChild?.remove();
+  }
   const node = el('div', { class: 'toast', text: message });
   stack.appendChild(node);
-  clearTimeout(toastTimer);
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     node.classList.add('is-out');
     setTimeout(() => node.remove(), 340);
   }, ms);
+  toastTimer = timer;
+  return timer;
 }
 
 /* ---------- date ---------- */

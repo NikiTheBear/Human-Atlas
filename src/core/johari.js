@@ -238,7 +238,7 @@ export function encodeJohari(scores, nickname = '') {
 }
 
 export function decodeJohari(code) {
-  const raw = String(code || '').trim();
+  const raw = String(code || '').replace(/\s+/g, '');
   if (!/^HA4J-/i.test(raw)) return { ok: false, error: '不是 HA4J- 开头的印象码' };
   const bytes = fromB64(raw.slice(5));
   if (bytes.length < 14) return { ok: false, error: '印象码长度异常' };
