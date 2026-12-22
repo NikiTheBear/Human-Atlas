@@ -16,6 +16,32 @@ export const TIER_LABEL = (s) => (
   s >= 80 ? '极显锋芒' : s >= 60 ? '清晰倾向' : s >= 40 ? '弹性灰度' : '反向深潜'
 );
 
+/**
+ * 刻度防误读规范（从 local-studio 下放至开源主站，纯前端零依赖）。
+ * 强制注入个人 / 双人 / 群像 AI 精读密文，避免模型拿百分制直觉误读。
+ */
+export const SCALE_BRIEF = [
+  '1. **绝对分 50 是中性，不是低分。** 计分引擎对每个维度做贝叶斯证据收缩（先验权重 1.2），题目覆盖少的维度会被拉回 50，因此 28 题/10 题快诊档天然偏温和。判断核心驱动优先看 **Z 分**（个人内部相对尖峰，σ 下限 6.0）：Z ≥ +1.2 为显著凸起，Z ≤ −1.2 为显著凹陷。',
+  '2. **双人总契合度 = 0.58 × 价值观共振 + 0.42 × 性格互补。** 把同一个人的两份拷贝放进合盘，最高也只能拿到 **81.1 分**（完全同频但零互补张力）。因此 **A 级（≥75）已是现实黄金高配**，S 级（≥84）属罕见统计事件，切勿拿百分制直觉把 60 分误判成“很差”。',
+  '3. **七大关系生态位经过 5,000 对随机人群校准**，人群均值落在 **43.1–54.8 分**（SD 7.2–12.1）。单项 **≥58 即明显优于人群均值**，**≥65 属人群顶尖**；45–55 是“中性可见”，不是不及格。',
+  '4. **尊重证据置信度**：覆盖维度不足（生态位覆盖 <5 维属初探，5–9 维属中，≥10 维属高）的结论必须标注为“待现实校验的信号”，不要伪装成定论。',
+].join('\n');
+
+export const SCALE_GUARD = [
+  '## 刻度防误读（分析时必须遵守）',
+  SCALE_BRIEF,
+  '- 区分**绝对高**（≥60）与**相对高**（Z ≥ +1.2），不可混用。',
+  '- 禁止复述裸分清单凑字数，禁止星座宿命腔与廉价鸡汤，禁止使用 DSM 临床精神病学贴标签。',
+  '- 每条核心判断绑定具体维度组合与可拍出来的生活微场景，行动建议需具体可验证。',
+].join('\n');
+
+function sanitizePromptText(text) {
+  return String(text ?? '')
+    .replace(/\bundefined\b/g, '—')
+    .replace(/\bNaN\b/g, '—')
+    .replace(/\bInfinity\b/g, '—');
+}
+
 /** 把不同题型的原始作答格式化为可读中文 */
 export function formatChosenOption(q, value) {
   if (!q || value === undefined || value === null) return '—';
@@ -155,6 +181,8 @@ export function buildStructuredPrompt(report, opt = {}) {
       : '请不要复述这些数字，也不要给我泛泛的鼓励或星座鸡汤。我要的是一次穿透自我美化的深谈。',
   );
   L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
   L.push('## 我的档案');
   L.push(`- 署名：${nickname || '（未署名）'}`);
   L.push(`- 已完成：${(report.completed || []).length} 卷`);
@@ -233,7 +261,229 @@ export function buildStructuredPrompt(report, opt = {}) {
     L.push(`## 我当前最想追问的现实困惑\n${focusQuestion.trim()}`);
   }
 
-  return L.join('\n');
+  return sanitizePromptText(L.join('\n'));
+}
+
+/**
+ * 拼装面向大模型的确定性「双人关系 / 投射对照」AI 精读密文（含 SCALE_GUARD，纯前端零依赖）。
+ */
+export function buildComparePrompt(payload = {}) {
+  const {
+    res = {},
+    eco = { list: [] },
+    script = null,
+    subtextA = [],
+    subtextB = [],
+    board = null,
+    nameA = 'A',
+    nameB = 'B',
+    A = {},
+    B = {},
+    dimMap = {},
+    isProjection = false,
+    projectionDiffs = null,
+    focusQuestion = '',
+  } = payload;
+
+  const dName = (id) => dimMap?.[id]?.name || id;
+  const L = [];
+  L.push(
+    isProjection
+      ? '你是我的私人关系分析师。下面是一份「我以为的 TA（投射档） vs 真实 TA」的心理对照底稿。请帮我穿透投射滤镜，看清我究竟高估或误读了对方什么。'
+      : '你是我们的私人关系分析师。下面是两个人在「人性全息图谱」中生成的双人合盘确定性底稿。请克制、犀利、基于证据剖析这段关系的底层动力学，拒绝星座鸡汤与宿命判词。',
+  );
+  L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push('## 合盘总览');
+  L.push(`- 对比双方：${nameA} × ${nameB}${isProjection ? '（投射对照模式）' : ''}`);
+  L.push(`- 总契合度：${Number.isFinite(res.overall) ? round(res.overall, 1) : '—'}（${res.grade?.name || '—'} · ${res.grade?.id || '—'} 级；参照：克隆人上限 81.1 / A 级 ≥75 为黄金高配）`);
+  L.push(`- 可比维度：${(res.dims || []).length} 维 · 交汇范围：${res.isExpressPair ? '极速速写' : `${(res.common || []).length} 卷`}`);
+  if (res.sync) L.push(`- 价值观共振：${round(res.sync.value, 1)}（覆盖 ${res.sync.count} 维）`);
+  if (res.complement) L.push(`- 性格互补度：${round(res.complement.value, 1)}（覆盖 ${res.complement.count} 维）`);
+  if (Number.isFinite(A?.maskIndex) || Number.isFinite(B?.maskIndex)) {
+    L.push(`- 社会面具厚度：${nameA}=${Number.isFinite(A.maskIndex) ? Math.round(A.maskIndex) : '—'} · ${nameB}=${Number.isFinite(B.maskIndex) ? Math.round(B.maskIndex) : '—'}`);
+  }
+
+  if (isProjection && projectionDiffs?.length) {
+    L.push('');
+    L.push('## 投射偏差 Top 6（正值 = 我高估了 TA，负值 = 我低估了 TA）');
+    projectionDiffs.slice(0, 6).forEach((d, i) => {
+      const sgn = d.signed > 0 ? `+${Math.round(d.signed)}` : `${Math.round(d.signed)}`;
+      L.push(`${i + 1}. ${dName(d.dim)}：我猜 ${Math.round(d.a)} vs TA真实 ${Math.round(d.b)}（偏差 ${sgn}）`);
+    });
+  }
+
+  if (eco?.list?.length) {
+    L.push('');
+    L.push(`## ${eco.list.length} 大关系生态位（含覆盖维数与置信度）`);
+    eco.list.forEach((e, i) => {
+      const conf = e.covered >= 10 ? '高' : e.covered >= 5 ? '中' : '初探';
+      const pen = (e.penalties || []).length
+        ? ` · 扣分项：${e.penalties.map((p) => `${p.label}(−${p.w})`).join('、')}`
+        : '';
+      L.push(`${i + 1}. ${e.name}：${round(e.value, 1)} 分（覆盖 ${e.covered}/${e.total} 维 · 置信度 ${conf}）${pen}`);
+    });
+  }
+
+  if (res.resonances?.length) {
+    L.push('');
+    L.push('## 深度共振点');
+    res.resonances.slice(0, 5).forEach((r, i) => {
+      L.push(`${i + 1}. 「${r.title}」：${r.text}`);
+    });
+  }
+
+  if (res.complement?.golden?.length) {
+    L.push('');
+    L.push('## 黄金互补带（差异 20–45 分）');
+    res.complement.golden.slice(0, 5).forEach((g) => {
+      L.push(`- ${dName(g.dim)}：${nameA} ${Math.round(g.a)} vs ${nameB} ${Math.round(g.b)}（差 ${Math.round(g.diff)}）`);
+    });
+  }
+
+  if (res.collisions?.length) {
+    L.push('');
+    L.push('## 阴影碰撞预警');
+    res.collisions.slice(0, 5).forEach((c, i) => {
+      L.push(`${i + 1}. 「${c.title}」（${c.severity === 'high' ? '高危' : '中危'}）：${c.text}${c.advice ? `｜化解：${c.advice}` : ''}`);
+    });
+  }
+
+  if (res.topGaps?.length) {
+    L.push('');
+    L.push('## 差异最大的五处维度');
+    res.topGaps.slice(0, 5).forEach((g) => {
+      L.push(`- ${dName(g.dim)}：${nameA} ${Math.round(g.a)} vs ${nameB} ${Math.round(g.b)}（差 ${Math.round(g.diff)}）`);
+    });
+  }
+
+  if (script?.acts?.length) {
+    L.push('');
+    L.push('## 引擎推演：关系演变三幕剧');
+    script.acts.forEach((act) => {
+      L.push(`- **${act.title}**：${act.body}${act.bodyPlus ? ` ${act.bodyPlus}` : ''}`);
+    });
+  }
+
+  if (subtextB?.length || subtextA?.length) {
+    L.push('');
+    L.push('## 双向潜台词信号');
+    (subtextB || []).slice(0, 3).forEach((d) => {
+      L.push(`- [${nameB}·${d.tag} ${d.score}] 表面：「${d.line}」→ 底层：${d.real} → 建议回应：${d.better}`);
+    });
+    (subtextA || []).slice(0, 2).forEach((d) => {
+      L.push(`- [${nameA}·${d.tag} ${d.score}] 表面：「${d.line}」→ 底层：${d.real}`);
+    });
+  }
+
+  if (board && (board.green?.length || board.red?.length)) {
+    L.push('');
+    L.push('## 相处红黑榜');
+    (board.green || []).slice(0, 4).forEach((g) => {
+      L.push(`- [加分·${g.for}] ${g.title}：${g.text}`);
+    });
+    (board.red || []).slice(0, 4).forEach((r) => {
+      L.push(`- [禁区·${r.for}] ${r.title}：${r.text}`);
+    });
+  }
+
+  L.push('');
+  L.push('## 我要你做的事');
+  if (isProjection) {
+    L.push('1. 结合投射偏差 Top 6，分析我为什么会在这几条轴上高估或低估 TA（是把自己的需求投射给了 TA，还是只看到了 TA 的社交面具？）。');
+    L.push('2. 指出这份误解在现实相处里最容易引发的一场具体误会场景。');
+    L.push('3. 给我 2 句不带指责、可直接说出口的核对句式，用来校准我对 TA 的想象。');
+    L.push('4. 给我 2 条 14 天内可验证的观察实验，确认 TA 真实的需求边界。');
+  } else {
+    L.push('1. 用一段克制精准的话定义你们最稳的生态位位置，并说明为什么某些生态位低分不代表关系差（严格按刻度防误读）。');
+    L.push('2. 还原你们「第一次真正冷战或吵架」的微场景剧本：谁先防御、谁会误读哪句潜台词、怎么一步步卡死。');
+    L.push('3. 分别给双方各写 2 句**可直接说出口的降噪句式**（带停顿与语气，不要写“多沟通”）。');
+    L.push('4. 给出 3 条未来 30 天两人可一起验证的「相处协议微实验」，每条附成功/失败判据。');
+    L.push('5. 最后用不超过 80 字，写一句同时说给两个人听的现实提醒。');
+  }
+
+  if (focusQuestion && focusQuestion.trim()) {
+    L.push('');
+    L.push(`## 我们当下最想追问的现实困惑\n${focusQuestion.trim()}`);
+  }
+
+  return sanitizePromptText(L.join('\n'));
+}
+
+/**
+ * 拼装面向大模型的确定性「3–6 人群像星图」AI 精读密文（含 SCALE_GUARD，纯前端零依赖）。
+ */
+export function buildSquadPrompt(payload = {}) {
+  const {
+    members = [],
+    roles = [],
+    roleMetaFn = null,
+    aff = { matrix: [], pairs: [], best: null, worst: null },
+    cov = { rows: [], gaps: [], strong: [] },
+    charter = [],
+    focusQuestion = '',
+  } = payload;
+
+  const L = [];
+  L.push('你是我们的团队动力学与组织心理分析师。下面是一支 3–6 人小队在「人性全息图谱」中生成的群像星图确定性底稿。请围绕分工盲区、隐形权力与沟通机制给出犀利、可落地的分析。');
+  L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push(`## 小队总览（共 ${members.length} 人）`);
+  roles.forEach((m, idx) => {
+    const meta = typeof roleMetaFn === 'function' ? roleMetaFn(m.role) : null;
+    const vols = (m.state?.completedVolumes || []).length;
+    const dims = Object.values(m.state?.computedScores || {}).filter(Number.isFinite).length;
+    L.push(`${idx + 1}. **${m.name}** → 生态位「${meta?.name || m.role || '—'}」（契合 ${Math.round(m.roleFit || 0)} · ${vols ? `已完成 ${vols} 卷` : `覆盖 ${dims} 维`}）：${meta?.desc || ''}`);
+  });
+
+  if (aff?.pairs?.length) {
+    L.push('');
+    L.push('## 两两缘分矩阵摘要（克隆人上限 81.1 / A 级 ≥75）');
+    if (aff.best) {
+      L.push(`- 最合拍组合：${members[aff.best.i]?.name} × ${members[aff.best.j]?.name}（${aff.best.score} 分）`);
+    }
+    if (aff.worst && aff.pairs.length > 1) {
+      L.push(`- 最需刻意对齐的组合：${members[aff.worst.i]?.name} × ${members[aff.worst.j]?.name}（${aff.worst.score} 分）`);
+    }
+    aff.pairs.forEach((p) => {
+      L.push(`  - ${members[p.i]?.name} × ${members[p.j]?.name}：${p.score}`);
+    });
+  }
+
+  if (cov?.strong?.length || cov?.gaps?.length) {
+    L.push('');
+    L.push('## 群体能力覆盖与结构缺口（最高分 ≥60 为已覆盖）');
+    if (cov.strong?.length) {
+      L.push(`- 强覆盖优势轴：${cov.strong.slice(0, 6).map((r) => `${r.name}(最高${r.max}/均${r.avg})`).join('、')}`);
+    }
+    if (cov.gaps?.length) {
+      L.push(`- 共同短板缺口：${cov.gaps.map((r) => `${r.name}(最高${r.max}/均${r.avg})`).join('、')}`);
+    } else {
+      L.push('- 共同短板缺口：无明显空缺（15 条常用能力轴均有人 ≥60）');
+    }
+  }
+
+  if (charter?.length) {
+    L.push('');
+    L.push('## 引擎提炼：小队相处公约');
+    charter.forEach((line, i) => L.push(`${i + 1}. ${line}`));
+  }
+
+  L.push('');
+  L.push('## 我要你做的事');
+  L.push('1. 剖析这支队伍最真实的分工结构：谁在明面推进、谁在隐形承压、谁容易成为沉默的风控或情绪缓冲垫？');
+  L.push('2. 针对缘分分最低的一对组合，还原一个最可能发生摩擦的具体协作/聚会场景，并给出中间人（可点名队伍里的其他人）如何协调的机制。');
+  L.push('3. 针对「共同短板缺口」（或分工重叠风险），给出 2 条不靠“大家多自觉”而是靠明确流程/轮值就能兜底的制度安排。');
+  L.push('4. 给每位成员写一句 30 字以内的「队内使用说明」。');
+
+  if (focusQuestion && focusQuestion.trim()) {
+    L.push('');
+    L.push(`## 我们这支队伍当下最想解决的问题\n${focusQuestion.trim()}`);
+  }
+
+  return sanitizePromptText(L.join('\n'));
 }
 
 /* ------------------------------------------------------------

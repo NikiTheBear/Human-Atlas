@@ -6,7 +6,8 @@
 
 import { el, round, toast, copyText, downloadText, uid } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
-import { decodeSoulCode, save } from '../core/storage.js';
+import { decodeSoulCode, encodeSoulCode, save, loadSavedPeers, savePeer } from '../core/storage.js';
+import { buildSquadPrompt } from '../core/dossierCore.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari,
   johariResult, aggregateJohariReplies, fillName,
@@ -566,7 +567,7 @@ function summaryOf(res, name) {
    ============================================================ */
 
 export function renderSquad(root, ctx) {
-  const { DATA } = ctx;
+  const { App, DATA } = ctx;
 
   root.classList.add('view');
   const wrap = el('div', { class: 'express-result' });
@@ -588,11 +589,14 @@ export function renderSquad(root, ctx) {
   const resultBox = el('div', { class: 'squad-result' });
   wrap.appendChild(resultBox);
 
+  const slotList = el('div', { class: 'squad-slots' });
+  box.appendChild(slotList);
+
   function addSlot(idx) {
     const ta = el('textarea', {
       class: 'field field--code',
       rows: '2',
-      placeholder: `第 ${idx + 1} 个人的 HA4- 存档码（或昵称）`,
+      placeholder: `第 ${idx + 1} 个人的 HA4- 存档码`,
     });
     const nameInput = el('input', {
       class: 'field',
@@ -607,10 +611,93 @@ export function renderSquad(root, ctx) {
       nameInput,
     ]);
     rows.push({ ta, nameInput, row });
-    box.appendChild(row);
+    slotList.appendChild(row);
+    return rows[rows.length - 1];
   }
 
   for (let i = 0; i < 3; i += 1) addSlot(i);
+
+  // 本人有数据时自动预填第 1 槽
+  const state = App?.state;
+  const selfHasData = Boolean(
+    state && (
+      (state.completedVolumes || []).length > 0
+      || Object.values(state.computedScores || {}).some(Number.isFinite)
+    ),
+  );
+  if (selfHasData) {
+    try {
+      const selfCode = encodeSoulCode(state, DATA.dimOrder);
+      rows[0].ta.value = selfCode;
+      if (state.nickname) rows[0].nameInput.value = state.nickname.slice(0, 8);
+    } catch { /* ignore */ }
+  }
+
+  /* ---------- 关系簿快捷填入 ---------- */
+  const peerBar = el('div', { class: 'peer-book', id: 'squad-peer-book' });
+  const peerChips = el('div', { class: 'peer-book__list' });
+  function fillCodeIntoSlot(code, name) {
+    if (rows.some((r) => r.ta.value.replace(/\s+/g, '') === code)) {
+      toast(`「${name}」已在列表中`);
+      return;
+    }
+    let target = rows.find((r) => !r.ta.value.trim());
+    if (!target) {
+      if (rows.length >= 6) { toast('最多 6 人，请先清空一栏'); return; }
+      target = addSlot(rows.length);
+    }
+    target.ta.value = code;
+    if (name && !target.nameInput.value.trim()) target.nameInput.value = name.slice(0, 8);
+    toast(`已填入「${name}」`);
+  }
+  function paintPeers() {
+    peerChips.innerHTML = '';
+    const peers = loadSavedPeers();
+    if (!peers.length) {
+      peerChips.appendChild(el('span', {
+        class: 'peer-book__empty',
+        text: '关系簿暂无收藏成员；生成群像前可点右侧按钮把已填成员一键收藏。',
+      }));
+      return;
+    }
+    peers.forEach((p) => {
+      peerChips.appendChild(el('button', {
+        type: 'button',
+        class: 'peer-chip peer-chip__pick',
+        text: `+ ${p.name}（${p.relation}）`,
+        onclick: () => fillCodeIntoSlot(p.code, p.name),
+      }));
+    });
+  }
+  peerBar.appendChild(el('div', { class: 'peer-book__head' }, [
+    el('span', { class: 'peer-book__title', text: '从本地关系簿快速填入' }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--ghost',
+      text: '收藏已填成员到关系簿',
+      onclick: () => {
+        let savedCount = 0;
+        rows.forEach((r, idx) => {
+          if (idx === 0 && selfHasData) return;
+          const raw = r.ta.value.replace(/\s+/g, '');
+          if (!raw) return;
+          const dec = decodeSoulCode(raw, DATA.dimOrder);
+          if (!dec.ok) return;
+          const res = savePeer({
+            name: r.nameInput.value.trim() || dec.state.nickname || `成员 ${idx + 1}`,
+            relation: '小队',
+            code: raw,
+          });
+          if (res.ok) savedCount += 1;
+        });
+        paintPeers();
+        toast(savedCount ? `已收藏 ${savedCount} 位成员到本地关系簿` : '没有可收藏的其他成员存档码');
+      },
+    }),
+  ]));
+  peerBar.appendChild(peerChips);
+  paintPeers();
+  box.appendChild(peerBar);
 
   box.appendChild(el('div', { class: 'express-actions' }, [
     el('button', {
@@ -739,4 +826,40 @@ function renderSquadResult(box, members, DATA) {
     ]));
   });
   box.appendChild(list);
+
+  /* ---- 小队 AI 深度精读密文（含刻度防误读 SCALE_GUARD） ---- */
+  const getSquadPrompt = () => buildSquadPrompt({
+    members,
+    roles,
+    roleMetaFn: roleMeta,
+    aff,
+    cov,
+    charter,
+  });
+  box.appendChild(el('div', { class: 'ai-prompt-bar', id: 'squad-ai-prompt' }, [
+    el('div', {}, [
+      el('b', { text: '小队群像 AI 精读密文（含刻度防误读）' }),
+      el('p', { text: '已打包生态位分工、两两缘分矩阵、共同短板与相处公约，粘给大模型即可深度剖析团队动力学。' }),
+    ]),
+    el('div', { class: 'ai-prompt-bar__acts' }, [
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--solid',
+        text: '复制小队密文',
+        onclick: async () => {
+          const ok = await copyText(getSquadPrompt());
+          toast(ok ? '已复制小队 AI 精读密文' : '复制失败，请重试');
+        },
+      }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost',
+        text: '下载 .md',
+        onclick: () => {
+          downloadText(`human-atlas-squad-prompt-${Date.now()}.md`, getSquadPrompt(), 'text/markdown;charset=utf-8');
+          toast('小队密文已下载');
+        },
+      }),
+    ]),
+  ]));
 }

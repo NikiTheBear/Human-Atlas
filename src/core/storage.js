@@ -6,6 +6,8 @@ const LS_KEY = 'human-atlas::state::v4';
 const LS_LEGACY_KEY = 'human-atlas::state::v3';
 const LS_THEME = 'human-atlas::theme';
 const LS_META = 'human-atlas::meta';
+const LS_PEERS = 'human-atlas::peers::v1';
+const SS_PENDING_INVITE = 'human-atlas::pendingCompareInvite';
 export const SCHEMA_VERSION = '4.0';
 export const CODE_PREFIX = 'HA4-';
 export const LEGACY_PREFIX = 'HA3-';
@@ -617,4 +619,88 @@ export function snapshotForArchive(state) {
     flags: { ...(state.flags || {}) },
     telemetry: JSON.parse(JSON.stringify(state.telemetry || {})),
   };
+}
+
+/* ------------------------------------------------------------
+   本地关系簿（常用对比对象，独立于主作答进度，重置作答不清空）
+   ------------------------------------------------------------ */
+
+export function loadSavedPeers() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LS_PEERS);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list)
+      ? list.filter((p) => p && typeof p.code === 'string' && /^HA[34]-/i.test(p.code.trim()))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePeer({ name = '', relation = '朋友', code = '' } = {}) {
+  const cleanCode = String(code || '').replace(/\s+/g, '');
+  if (!/^HA[34]-/i.test(cleanCode)) return { ok: false, error: '无效的存档码' };
+  const list = loadSavedPeers();
+  const cleanName = String(name || '').trim().slice(0, 12) || '未署名';
+  const cleanRel = String(relation || '朋友').trim().slice(0, 8) || '朋友';
+  const existIdx = list.findIndex((p) => p.code === cleanCode);
+  const entry = {
+    id: existIdx >= 0 ? list[existIdx].id : `peer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    relation: cleanRel,
+    code: cleanCode,
+    updatedAt: Date.now(),
+  };
+  if (existIdx >= 0) list[existIdx] = entry;
+  else list.unshift(entry);
+  const next = list.slice(0, 24);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LS_PEERS, JSON.stringify(next));
+  } catch { /* 隐私模式忽略 */ }
+  return { ok: true, entry, peers: next, updated: existIdx >= 0 };
+}
+
+export function removeSavedPeer(id) {
+  const next = loadSavedPeers().filter((p) => p.id !== id);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LS_PEERS, JSON.stringify(next));
+  } catch { /* ignore */ }
+  return next;
+}
+
+/* ------------------------------------------------------------
+   待承接的合盘邀约（新访客经 #/compare?with= 去做 28 题后自动回跳）
+   ------------------------------------------------------------ */
+
+export function savePendingCompareInvite(code, name = '') {
+  const clean = String(code || '').replace(/\s+/g, '');
+  if (!/^HA[34]-/i.test(clean)) return;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(SS_PENDING_INVITE, JSON.stringify({
+        code: clean,
+        name: String(name || '').trim().slice(0, 12),
+        at: Date.now(),
+      }));
+    }
+  } catch { /* ignore */ }
+}
+
+export function loadPendingCompareInvite() {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(SS_PENDING_INVITE);
+    const obj = raw ? JSON.parse(raw) : null;
+    if (!obj || typeof obj.code !== 'string' || !/^HA[34]-/i.test(obj.code)) return null;
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingCompareInvite() {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SS_PENDING_INVITE);
+  } catch { /* ignore */ }
 }

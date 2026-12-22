@@ -88,8 +88,18 @@ export function go(hash) {
 
 export function parseHash() {
   const raw = (location.hash || '').replace(/^#/, '');
-  const parts = raw.split('/').filter(Boolean);
-  return { parts, path: parts.join('/') };
+  const qIdx = raw.indexOf('?');
+  const pathRaw = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryRaw = qIdx >= 0 ? raw.slice(qIdx + 1) : '';
+  const parts = pathRaw.split('/').filter(Boolean);
+  const query = {};
+  if (queryRaw) {
+    try {
+      const sp = new URLSearchParams(queryRaw);
+      for (const [k, v] of sp.entries()) query[k] = v;
+    } catch { /* ignore malformed query */ }
+  }
+  return { parts, path: parts.join('/'), query };
 }
 
 export function prefersReduced() {

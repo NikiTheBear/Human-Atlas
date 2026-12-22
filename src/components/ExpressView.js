@@ -3,7 +3,7 @@
    ============================================================ */
 
 import { el, go, round, toast, copyText } from '../core/utils.js';
-import { save, encodeSoulCode } from '../core/storage.js';
+import { save, encodeSoulCode, loadPendingCompareInvite, clearPendingCompareInvite } from '../core/storage.js';
 import { tierOf } from '../core/scoring.js';
 import { mirrorFor, topGifts, topShadows, resolveEffectiveComputed } from '../core/synthesizer.js';
 import { emblemSvg } from '../viz/emblemsSvg.js';
@@ -36,6 +36,16 @@ export function renderExpressIntro(root, ctx) {
   hero.appendChild(el('h1', { text: vol.title }));
   hero.appendChild(el('p', { text: vol.intro }));
   wrap.appendChild(hero);
+
+  const pendingIntroInvite = loadPendingCompareInvite();
+  if (pendingIntroInvite) {
+    wrap.appendChild(el('div', { class: 'invite-banner', style: { marginBottom: '18px' } }, [
+      el('div', {}, [
+        el('b', { text: `正在承接来自「${pendingIntroInvite.name || '邀请人'}」的合盘邀约` }),
+        el('p', { text: '完成以下速写后，简报页顶部会出现一键返回双人合盘的入口。' }),
+      ]),
+    ]));
+  }
 
   // 主题切面切换栏
   const packBar = el('div', { class: 'express-packs' }, [
@@ -134,6 +144,29 @@ export function renderExpressResult(root, ctx) {
       : `这是速写，不是判决书。${vol.questions.length} 题只能勾出这一侧的轮廓，完整的十六卷才能画出全部细节。`,
   }));
   wrap.appendChild(hero);
+
+  /* 若用户是从双人合盘邀约链接（#/compare?with=...）跳转来先测速写的，提供一键回跳合盘 */
+  const pendingInvite = loadPendingCompareInvite();
+  if (pendingInvite) {
+    wrap.appendChild(el('div', { class: 'invite-banner is-ready', style: { marginBottom: '18px' } }, [
+      el('div', {}, [
+        el('b', { text: `可以和「${pendingInvite.name || '邀请人'}」合盘了` }),
+        el('p', { text: '你的速写维度已同步写入本机存档，点击立刻返回双人对比室查看七大生态位合盘。' }),
+      ]),
+      el('div', { class: 'invite-banner__acts' }, [
+        el('button', {
+          type: 'button',
+          class: 'btn btn--sm btn--solid',
+          text: '立即查看双人合盘 →',
+          onclick: () => {
+            const code = pendingInvite.code;
+            clearPendingCompareInvite();
+            nav(`#/compare?with=${encodeURIComponent(code)}`);
+          },
+        }),
+      ]),
+    ]));
+  }
 
   /* ---------- 得分 ---------- */
   const dims = (vol.dimensions || [])

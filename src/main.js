@@ -362,10 +362,12 @@ function render(route) {
   if (head === 'compare' || head === 'join') {
     setActiveNav('compare');
     root.className = 'page';
-    if (head === 'join') {
+    const query = route.query || {};
+    const inviteCode = query.with || (parts[1] && /^HA[34]-/i.test(parts[1]) ? decodeURIComponent(parts[1]) : '');
+    if (head === 'join' && !inviteCode) {
       toast('本地离线模式下请直接在双人对比室粘贴 HA4- 存档码');
     }
-    renderCompare(root, { App, DATA, VOL_IDS, soulCode, importSoulCode, go });
+    renderCompare(root, { App, DATA, VOL_IDS, soulCode, importSoulCode, go, query, inviteCode });
     return;
   }
 

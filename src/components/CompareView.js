@@ -5,10 +5,14 @@
    · 共振 / 互补 / 阴影碰撞三段结论
    ============================================================ */
 
-import { el, round, toast, clamp } from '../core/utils.js';
-import { decodeSoulCode, encodeSoulCode } from '../core/storage.js';
+import { el, round, toast, clamp, copyText, downloadText } from '../core/utils.js';
+import {
+  decodeSoulCode, encodeSoulCode, loadSavedPeers, savePeer, removeSavedPeer,
+  savePendingCompareInvite, clearPendingCompareInvite,
+} from '../core/storage.js';
 import { computeAll } from '../core/scoring.js';
 import { compareStates, displayName } from '../core/comparator.js';
+import { buildComparePrompt } from '../core/dossierCore.js';
 import { downloadComparePoster } from './Exporter.js';
 import { radarSvg } from '../viz/radarSvg.js';
 import { ecologySvg } from '../viz/ecologySvg.js';
@@ -214,7 +218,7 @@ function slotInput(key, label, initial, onParse, dimOrder = []) {
    ------------------------------------------------------------ */
 
 export function renderCompare(root, ctx) {
-  const { App, DATA, soulCode } = ctx;
+  const { App, DATA, soulCode, query = {}, inviteCode = '' } = ctx;
   const C = getComputedStyle(document.documentElement);
   const col = (k) => C.getPropertyValue(k).trim();
 
@@ -234,6 +238,7 @@ export function renderCompare(root, ctx) {
   let stateA = null;
   let stateB = null;
   let projMeta = null;
+  let syncSavePeerBar = () => {};
 
   const resultBox = el('div', { id: 'cmp-result' });
 
@@ -242,6 +247,36 @@ export function renderCompare(root, ctx) {
   const selfHasData = (App.state.completedVolumes || []).length > 0
     || Object.keys(App.state.computedScores || {}).some((d) => Number.isFinite(App.state.computedScores[d]));
   const selfCode = selfHasData ? soulCode() : '';
+
+  /* 邀约链接解析（#/compare?with=<HA4> 或 #/join/<HA4>） */
+  const rawInvite = String(inviteCode || query?.with || '').replace(/\s+/g, '');
+  const inviteDec = rawInvite ? decodeSoulCode(rawInvite, DATA.dimOrder) : null;
+  const hasValidInvite = Boolean(inviteDec?.ok);
+  const inviteName = hasValidInvite ? (inviteDec.state.nickname || '这位朋友') : '';
+
+  if (hasValidInvite) {
+    if (selfHasData) {
+      clearPendingCompareInvite();
+      wrap.appendChild(el('div', { class: 'invite-banner is-ready', id: 'cmp-invite-banner' }, [
+        el('div', {}, [
+          el('b', { text: `已载入来自「${inviteName}」的合盘邀约` }),
+          el('p', { text: '已自动将你的档案与对方存档码配对，下方直接呈现合盘结果。' }),
+        ]),
+      ]));
+    } else {
+      savePendingCompareInvite(rawInvite, inviteName);
+      wrap.appendChild(el('div', { class: 'invite-banner', id: 'cmp-invite-banner' }, [
+        el('div', {}, [
+          el('b', { text: `「${inviteName}」邀请你一起合盘` }),
+          el('p', { text: '你本机还没有测评档案。先花 4 分钟完成 28 题极速版，答完会自动带你回到与 TA 的双人合盘页。' }),
+        ]),
+        el('div', { class: 'invite-banner__acts' }, [
+          el('a', { class: 'btn btn--sm btn--solid', href: '#/express', text: '4 分钟极速测完合盘 →' }),
+          el('a', { class: 'btn btn--sm btn--ghost', href: '#/express/pack/rel', text: '2 分钟亲密快诊' }),
+        ]),
+      ]));
+    }
+  }
 
   const form = el('div', { class: 'cmp-form' });
 
@@ -261,6 +296,7 @@ export function renderCompare(root, ctx) {
   }, DATA.dimOrder);
   const slotB = slotInput('b', 'B · 对方', '', (s) => {
     stateB = s;
+    syncSavePeerBar();
     maybeRender();
   }, DATA.dimOrder);
 
@@ -278,10 +314,99 @@ export function renderCompare(root, ctx) {
   });
   wrap.appendChild(projDrawer);
 
+  /* ---------- 本地关系簿（收藏常用对比对象） ---------- */
+  const peerBook = el('div', { class: 'peer-book', id: 'cmp-peer-book' });
+  const peerRelInput = el('input', {
+    class: 'field peer-book__input',
+    type: 'text',
+    maxlength: '8',
+    placeholder: '关系标签（如 伴侣/挚友）',
+  });
+  const peerNameInput = el('input', {
+    class: 'field peer-book__input',
+    type: 'text',
+    maxlength: '12',
+    placeholder: '备注称呼（可留空）',
+  });
+  const savePeerBtn = el('button', {
+    class: 'btn btn--xs btn--ghost',
+    type: 'button',
+    text: '+ 收藏右侧对象到关系簿',
+    disabled: true,
+    onclick: () => {
+      const code = slotB.ta.value.replace(/\s+/g, '');
+      if (!stateB || !code) return;
+      const r = savePeer({
+        name: peerNameInput.value.trim() || stateB.nickname || '朋友',
+        relation: peerRelInput.value.trim() || '朋友',
+        code,
+      });
+      if (r.ok) {
+        peerNameInput.value = '';
+        peerRelInput.value = '';
+        toast(r.updated ? `已更新关系簿中的「${r.entry.name}」` : `已将「${r.entry.name}」收藏到本地关系簿`);
+        renderPeers();
+      }
+    },
+  });
+
+  const peerListWrap = el('div', { class: 'peer-book__list' });
+  function renderPeers() {
+    peerListWrap.innerHTML = '';
+    const peers = loadSavedPeers();
+    if (!peers.length) {
+      peerListWrap.appendChild(el('span', {
+        class: 'peer-book__empty',
+        text: '粘贴对方的 HA4- 码后，可一键收藏到本地关系簿，下次免复制直接点选。',
+      }));
+      return;
+    }
+    peers.forEach((p) => {
+      const chip = el('span', { class: 'peer-chip' }, [
+        el('button', {
+          type: 'button',
+          class: 'peer-chip__pick',
+          text: `${p.name} · ${p.relation}`,
+          title: '点击填入右侧 B 槽',
+          onclick: () => {
+            slotB.ta.value = p.code;
+            slotB.ta.dispatchEvent(new Event('input'));
+            toast(`已载入「${p.name}」`);
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'peer-chip__del',
+          'aria-label': `从关系簿移除 ${p.name}`,
+          text: '×',
+          onclick: () => {
+            removeSavedPeer(p.id);
+            renderPeers();
+            toast(`已移除「${p.name}」`);
+          },
+        }),
+      ]);
+      peerListWrap.appendChild(chip);
+    });
+  }
+
+  syncSavePeerBar = () => {
+    savePeerBtn.disabled = !stateB;
+  };
+
+  peerBook.appendChild(el('div', { class: 'peer-book__head' }, [
+    el('span', { class: 'peer-book__title', text: '本地关系簿' }),
+    el('div', { class: 'peer-book__save' }, [peerNameInput, peerRelInput, savePeerBtn]),
+  ]));
+  peerBook.appendChild(peerListWrap);
+  renderPeers();
+
   form.appendChild(slotA.node);
   form.appendChild(slotB.node);
   wrap.appendChild(form);
+  wrap.appendChild(peerBook);
 
+  const isFileProto = typeof location !== 'undefined' && location.protocol === 'file:';
   const actions = el('div', {
     style: { display: 'flex', gap: '10px', marginTop: '18px', flexWrap: 'wrap' },
   }, [
@@ -291,6 +416,21 @@ export function renderCompare(root, ctx) {
       text: '计算契合度',
       onclick: () => maybeRender(true),
     }),
+    selfHasData ? el('button', {
+      class: 'btn',
+      type: 'button',
+      text: isFileProto ? '复制我的 HA4 码发给 TA' : '生成邀约合盘链接',
+      onclick: async () => {
+        if (isFileProto) {
+          const ok = await copyText(selfCode);
+          toast(ok ? '离线单文件不支持链接分享，已复制你的 HA4 存档码' : '复制失败，请手动选择');
+          return;
+        }
+        const inviteUrl = `${location.origin}${location.pathname}#/compare?with=${encodeURIComponent(selfCode)}`;
+        const ok = await copyText(inviteUrl);
+        toast(ok ? '已复制合盘邀约链接，发给 TA 点开即可合盘' : '复制失败，请手动复制');
+      },
+    }) : null,
     el('button', {
       class: 'btn btn--ghost',
       type: 'button',
@@ -308,6 +448,11 @@ export function renderCompare(root, ctx) {
   wrap.appendChild(actions);
 
   wrap.appendChild(resultBox);
+
+  if (hasValidInvite) {
+    slotB.ta.value = rawInvite;
+    slotB.ta.dispatchEvent(new Event('input'));
+  }
 
   function hydrate(s) {
     // 存档码只带分数，这里补齐 computedScores 结构
@@ -913,6 +1058,48 @@ function renderResult(box, A, B, { DATA, col }) {
       grid2.appendChild(col2);
       box.appendChild(grid2);
     }
+    /* ---------- 双人 AI 深度精读密文（含刻度防误读 SCALE_GUARD） ---------- */
+    const getComparePrompt = () => buildComparePrompt({
+      res,
+      eco,
+      script,
+      subtextA: subtextDecoder(A, nameA),
+      subtextB: decoder,
+      board,
+      nameA,
+      nameB,
+      A,
+      B,
+      dimMap: DATA.dimMap,
+      isProjection: Boolean(A._isProjection),
+      projectionDiffs,
+    });
+    box.appendChild(el('div', { class: 'ai-prompt-bar', id: 'cmp-ai-prompt' }, [
+      el('div', {}, [
+        el('b', { text: A._isProjection ? '投射偏差 AI 精读密文（含刻度防误读）' : '双人关系 AI 精读密文（含刻度防误读）' }),
+        el('p', { text: '已自动注入 5,000 对人群校准刻度与克隆上限说明，粘给任意大模型即可进行关系深谈。' }),
+      ]),
+      el('div', { class: 'ai-prompt-bar__acts' }, [
+        el('button', {
+          type: 'button',
+          class: 'btn btn--sm btn--solid',
+          text: '复制双人密文',
+          onclick: async () => {
+            const ok = await copyText(getComparePrompt());
+            toast(ok ? '已复制双人 AI 精读密文' : '复制失败，请重试');
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn--sm btn--ghost',
+          text: '下载 .md',
+          onclick: () => {
+            downloadText(`human-atlas-compare-prompt-${Date.now()}.md`, getComparePrompt(), 'text/markdown;charset=utf-8');
+            toast('双人密文已下载');
+          },
+        }),
+      ]),
+    ]));
   }
 
   /* ---------- 页脚 ---------- */
