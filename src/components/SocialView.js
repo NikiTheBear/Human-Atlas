@@ -377,11 +377,12 @@ export function renderSquad(root, ctx) {
     const members = [];
     const dimOrder = DATA.dimOrder;
 
-    for (const r of rows) {
+    for (let slotIdx = 0; slotIdx < rows.length; slotIdx += 1) {
+      const r = rows[slotIdx];
       const raw = r.ta.value.trim();
       if (!raw) continue;
       const dec = decodeSoulCode(raw, dimOrder);
-      if (!dec.ok) { toast(`第 ${members.length + 1} 份解析失败：${dec.error}`); return; }
+      if (!dec.ok) { toast(`第 ${slotIdx + 1} 栏解析失败：${dec.error}`); return; }
       members.push({
         name: r.nameInput.value.trim() || dec.state.nickname || `成员 ${members.length + 1}`,
         state: dec.state,

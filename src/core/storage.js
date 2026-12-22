@@ -340,6 +340,7 @@ function decodeHA3(payload, dimOrder) {
       initialSnapshot: {},
       flags: {},
       telemetry: {},
+      imported: true,
     },
   };
 }
@@ -408,6 +409,7 @@ export function decodeSoulCode(code, dimOrder = []) {
       initialSnapshot: {},
       flags: {},
       telemetry: {},
+      imported: true,
     },
   };
 }

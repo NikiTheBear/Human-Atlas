@@ -624,7 +624,7 @@ export function renderReport(root, ctx) {
       }));
     }
     cover.appendChild(spot);
-  } else if (effState.imported && completed.length) {
+  } else if (effState.imported && measuredDims.length) {
     cover.appendChild(el('div', { class: 'telemetry-spotlight telemetry-spotlight--muted' }, [
       el('span', {
         class: 'telemetry-spotlight__empty',

@@ -5,7 +5,7 @@
    · timelineSection   时间胶囊（双层对照 + 变化 Top 5）
    ============================================================ */
 
-import { el, round, toast } from '../core/utils.js';
+import { el, round, toast, formatDateShort } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
 import {
   pressureSandbox, stageOf, ENERGY_STAGES, innerParliament, timelineDiff,
@@ -297,11 +297,15 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
   const initial = state.initialSnapshot || {};
   for (const [volId, snap] of Object.entries(initial)) {
     if (!snap?.scores) continue;
+    const ts = Number(snap.sealedAt);
+    const dateText = Number.isFinite(ts) && ts > 0 && !Number.isNaN(new Date(ts).getTime())
+      ? formatDateShort(ts).replace(/\./g, '-')
+      : '已封存';
     snaps.push({
       key: `snap:${volId}`,
-      label: `${volId.toUpperCase()} 初印象 · ${new Date(snap.sealedAt).toISOString().slice(0, 10)}`,
+      label: `${volId.toUpperCase()} 初印象 · ${dateText}`,
       scores: snap.scores,
-      at: snap.sealedAt,
+      at: Number.isFinite(ts) ? ts : 0,
     });
   }
 

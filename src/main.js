@@ -117,7 +117,7 @@ export function importSoulCode(text, { merge = true } = {}) {
 
   const incoming = res.state;
   if (!merge) {
-    App.state = { ...App.state, ...incoming };
+    App.state = { ...App.state, ...incoming, imported: true };
   } else {
     const s = App.state;
     s.nickname = s.nickname || incoming.nickname;
@@ -125,6 +125,7 @@ export function importSoulCode(text, { merge = true } = {}) {
     s.computedScores = { ...(incoming.computedScores || {}), ...(s.computedScores || {}) };
     s.maskIndex = Number.isFinite(s.maskIndex) ? s.maskIndex : incoming.maskIndex;
     if (!s.topValues?.length) s.topValues = incoming.topValues || [];
+    s.imported = true;
     save(s, { immediate: true });
   }
   /* recompute() 现在走 resolveEffectiveComputed()，

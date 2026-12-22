@@ -435,9 +435,9 @@ const PRESSURE_MAP = {
   },
 };
 
-export function dualState(scores, MIRRORS, pressure) {
-  const gifts = topGifts(scores, MIRRORS, 3);
-  const shadows = topShadows(scores, MIRRORS, 3);
+export function dualState(scores, MIRRORS, pressure, zScores = null) {
+  const gifts = topGifts(scores, MIRRORS, 3, zScores);
+  const shadows = topShadows(scores, MIRRORS, 3, zScores);
   const style = PRESSURE_MAP[pressure?.key] || null;
 
   const flourish = gifts.length
@@ -655,7 +655,7 @@ export function buildHolographicReport(state, DATA) {
 
   const cross = matchCrossRules(scores, mask, DATA.crossRules, completed);
   const archetype = matchArchetype(scores, DATA.archetypes);
-  const dual = dualState(scores, DATA.mirrors, state.pressureStyle || eff?.pressure || null);
+  const dual = dualState(scores, DATA.mirrors, state.pressureStyle || eff?.pressure || null, zScores);
   const manual = useManual(scores, state.pressureStyle || eff?.pressure || null);
 
   const values = (state.topValues?.length ? state.topValues : (eff?.topValues || [])).map((id) => {

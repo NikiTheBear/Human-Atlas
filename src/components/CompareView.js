@@ -1328,9 +1328,10 @@ function buildProjectionDrawer(DATA, onApply, onReset) {
     }
     const label = targetInput.value.trim() || 'TA';
     const projName = `我对${label}的投射`;
+    const encodedName = projName.length <= 12 ? projName : `投射:${label.slice(0, 9)}`;
     const computed = computeAll({ answersByVolume, telemetry: {}, completedVolumes: [] }, DATA);
     const code = encodeSoulCode({
-      nickname: projName,
+      nickname: encodedName,
       completedVolumes: [],
       computedScores: computed.scores,
       maskIndex: null,
