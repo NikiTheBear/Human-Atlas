@@ -6826,3 +6826,102 @@ html[data-theme='dark'] {
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* ---------- Wave 1 · 极速推荐下一卷 & 强确认退回提示 ---------- */
+.express-next__list {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px 18px;
+}
+
+.express-next__item {
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--vc, var(--gold));
+  background: var(--bg-inset);
+}
+
+.express-next__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.express-next__vol {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.express-next__meta {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.express-next__reason {
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.express-next__bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.express-next__bar i {
+  display: block;
+  height: 100%;
+  background: var(--vc, var(--gold));
+  border-radius: 999px;
+}
+
+.express-next__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.express-next__prog {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.reset-warn-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--vol1) 42%, var(--border));
+  background: color-mix(in srgb, var(--vol1) 8%, var(--bg-inset));
+}
+
+.reset-warn-box b {
+  display: block;
+  font-size: 12.5px;
+  color: var(--vol1);
+  margin-bottom: 8px;
+}
+
+.reset-warn-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reset-warn-tag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}

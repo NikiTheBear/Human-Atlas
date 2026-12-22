@@ -9,8 +9,9 @@ import { mirrorFor, topGifts, topShadows, resolveEffectiveComputed } from '../co
 import { emblemSvg } from '../viz/emblemsSvg.js';
 import {
   EXPRESS_BUCKET, THEMATIC_PACKS, buildExpressVolume, seedFromVolumes, commitExpress,
-  resetExpress, expressProgress, expressDimCoverage,
+  resetExpress, previewResetExpress, recommendNextVolumes, expressProgress, expressDimCoverage,
 } from '../core/express.js';
+import { confirmDialog } from './Dialogs.js';
 
 /* ------------------------------------------------------------
    入口页
@@ -305,6 +306,37 @@ export function renderExpressResult(root, ctx) {
   codeCard.appendChild(codeBody);
   wrap.appendChild(codeCard);
 
+  /* ---------- 推荐下一步启封（平滑衔接十六正卷） ---------- */
+  const nextRecs = recommendNextVolumes(state, vol, DATA, eff.scores || state.computedScores || {}, eff.zScores || {}, 2);
+  if (nextRecs.length) {
+    const recCard = el('div', { class: 'chart-card express-next', style: { marginBottom: '18px' } });
+    recCard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '顺着刚才的线索，推荐先补完这几卷' }),
+      el('span', { class: 'chart-card__note', text: '已答题不会重做' }),
+    ]));
+    const recBody = el('div', { class: 'express-next__list' });
+    nextRecs.forEach((rec) => {
+      const pct = Math.round((rec.answered / Math.max(1, rec.total)) * 100);
+      const item = el('div', { class: 'express-next__item', style: { '--vc': rec.theme_color } }, [
+        el('div', { class: 'express-next__top' }, [
+          el('span', { class: 'express-next__vol', text: `VOL.${String(rec.index).padStart(2, '0')} · ${rec.title}` }),
+          el('span', { class: 'express-next__meta', text: `剩 ${rec.remaining} 题 · 约 ${rec.estMinutes} 分钟` }),
+        ]),
+        el('p', { class: 'express-next__reason', text: rec.reason }),
+        el('div', { class: 'express-next__bar' }, [
+          el('i', { style: { width: `${pct}%` } }),
+        ]),
+        el('div', { class: 'express-next__foot' }, [
+          el('span', { class: 'express-next__prog', text: `已同步 ${rec.answered} / ${rec.total} 题` }),
+          el('a', { class: 'btn btn--xs btn--solid', href: `#/quiz/${rec.volume_id}`, text: `继续补完 →` }),
+        ]),
+      ]);
+      recBody.appendChild(item);
+    });
+    recCard.appendChild(recBody);
+    wrap.appendChild(recCard);
+  }
+
   /* ---------- 下一步 ---------- */
   wrap.appendChild(el('div', { class: 'express-actions' }, [
     el('a', { class: 'btn btn--solid', href: '#/', text: '进大厅做完整卷宗' }),
@@ -314,10 +346,43 @@ export function renderExpressResult(root, ctx) {
       type: 'button',
       text: `重做这 ${vol.questions.length} 题`,
       onclick: () => {
-        resetExpress(state, vol, DATA);
-        recompute({ silent: true });
-        save(state, { immediate: true });
-        nav(vol.introRoute || '#/express');
+        const preview = previewResetExpress(state, vol, DATA);
+        const bodyNodes = [];
+        bodyNodes.push(el('p', {
+          style: { margin: '0 0 10px', fontSize: '13px', lineHeight: '1.8', color: 'var(--text-secondary)' },
+          text: `重做会清空这 ${preview.affectedAnswers || vol.questions.length} 道题的作答与遥测记录（含已同步写入对应正卷的原题），且无法撤销。`,
+        }));
+        if (preview.downgradedVolumes.length) {
+          const warn = el('div', { class: 'reset-warn-box' }, [
+            el('b', { text: `注意：以下 ${preview.downgradedVolumes.length} 卷已归档正卷将被退回「未完成」状态` }),
+            el('div', { class: 'reset-warn-tags' }, preview.downgradedVolumes.map((v) => el('span', {
+              class: 'reset-warn-tag',
+              text: `VOL.${String(v.index).padStart(2, '0')} ${v.title}（清空 ${v.cleared} 题，剩余 ${v.remainingAfter}/${v.total}）`,
+            }))),
+          ]);
+          bodyNodes.push(warn);
+        } else if (preview.affectedVolumes.length) {
+          bodyNodes.push(el('p', {
+            class: 'sandbox__hint',
+            text: `涉及未完成正卷：${preview.affectedVolumes.map((v) => `VOL.${String(v.index).padStart(2, '0')} ${v.title}`).join('、')}。`,
+          }));
+        }
+        confirmDialog({
+          title: preview.downgradedVolumes.length
+            ? `强确认：清空并退回 ${preview.downgradedVolumes.length} 卷归档进度？`
+            : `确认重做这 ${vol.questions.length} 题？`,
+          sub: '由于极速版/主题快诊与十六正卷共享原题答案，清空重做会同步回退原卷对应作答。',
+          body: el('div', {}, bodyNodes),
+          confirmText: preview.downgradedVolumes.length ? '确认清空并退回' : '确认清空重做',
+          danger: true,
+          onConfirm: () => {
+            resetExpress(state, vol, DATA);
+            recompute({ silent: true });
+            save(state, { immediate: true });
+            toast('已清空对应作答，可重新开始');
+            nav(vol.introRoute || '#/express');
+          },
+        });
       },
     }),
   ]));

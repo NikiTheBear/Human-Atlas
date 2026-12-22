@@ -122,8 +122,15 @@ function volumeCard(vol, { state, dimMap, onOpen }) {
   const total = vol.questions.length;
   const pct = round((ansCount / total) * 100, 1);
 
+  const syncedOnly = !done && started && !state.inProgress?.[vol.volume_id];
   const status = done ? 'done' : started ? 'progress' : 'sealed';
-  const statusText = done ? '已归档' : started ? `已答 ${ansCount}/${total}` : '未启封';
+  const statusText = done
+    ? '已归档'
+    : syncedOnly
+      ? `已同步 ${ansCount}/${total}`
+      : started
+        ? `已答 ${ansCount}/${total}`
+        : '未启封';
 
   const card = el('button', {
     class: 'vol-card',
@@ -170,7 +177,7 @@ function volumeCard(vol, { state, dimMap, onOpen }) {
     el('span', { class: 'vol-card__meta', text: `${total} 题 · 约 ${vol.estimated_minutes} 分钟` }),
     el('span', {
       class: 'vol-card__cta',
-      text: done ? '查看报告' : started ? '继续作答' : '启封',
+      text: done ? '查看报告' : syncedOnly ? `补完 ${total - ansCount} 题` : started ? '继续作答' : '启封',
     }),
   ]);
   card.appendChild(foot);

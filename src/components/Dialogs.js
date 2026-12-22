@@ -238,10 +238,11 @@ export function openSoulDialog(code, state, totalVolumes = 16) {
    确认
    ------------------------------------------------------------ */
 
-export function confirmDialog({ title, sub, confirmText = '确认', danger = false, onConfirm }) {
+export function confirmDialog({ title, sub, body = null, confirmText = '确认', danger = false, onConfirm }) {
   return openDialog({
     title,
     sub,
+    body,
     foot: [
       el('button', { class: 'btn', type: 'button', text: '取消', onclick: closeDialog }),
       el('button', {

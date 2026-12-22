@@ -219,3 +219,133 @@ export function expressDimCoverage(expressVol) {
   const dims = new Set(expressVol.dimensions || []);
   return { count: dims.size, dims: Array.from(dims) };
 }
+
+/**
+ * 预览重做极速版 / 主题快诊会波及哪些正卷（不修改 state）。
+ * 用于「强确认退回」弹窗，明确展示受影响的题目数与将被取消「已归档」的正卷清单。
+ */
+export function previewResetExpress(state, expressVol, DATA = null) {
+  const bucketId = expressVol?.volume_id || EXPRESS_BUCKET;
+  const bucket = state?.answersByVolume?.[bucketId] || {};
+  const completedSet = new Set(state?.completedVolumes || []);
+  const byVol = new Map();
+  let affectedAnswers = 0;
+
+  for (const q of expressVol?.questions || []) {
+    const inBucket = bucket[q.id];
+    const inSrc = state?.answersByVolume?.[q._srcVol]?.[q.id];
+    const hasBucketAns = Boolean(inBucket && !inBucket.draft && inBucket.value !== undefined);
+    const hasSrcAns = Boolean(inSrc && !inSrc.draft && inSrc.value !== undefined);
+    if (!hasBucketAns && !hasSrcAns) continue;
+    affectedAnswers += 1;
+    if (hasSrcAns && q._srcVol) {
+      byVol.set(q._srcVol, (byVol.get(q._srcVol) || 0) + 1);
+    }
+  }
+
+  const affectedVolumes = [];
+  for (const [vid, cleared] of byVol.entries()) {
+    const vol = DATA?.volumes?.[vid];
+    const total = (vol?.questions || []).length;
+    const srcAns = state?.answersByVolume?.[vid] || {};
+    const doneNow = (vol?.questions || []).filter((q) => {
+      const rec = srcAns[q.id];
+      return Boolean(rec && !rec.draft && rec.value !== undefined && rec.value !== null);
+    }).length;
+    const wasCompleted = completedSet.has(vid);
+    const remainingAfter = Math.max(0, doneNow - cleared);
+    affectedVolumes.push({
+      volume_id: vid,
+      index: vol?.index ?? 0,
+      title: vol?.title || vid,
+      cleared,
+      total,
+      remainingAfter,
+      wasCompleted,
+      willDowngrade: wasCompleted && (total === 0 || remainingAfter < total),
+    });
+  }
+  affectedVolumes.sort((a, b) => a.index - b.index);
+
+  return {
+    affectedAnswers,
+    affectedVolumes,
+    downgradedVolumes: affectedVolumes.filter((v) => v.willDowngrade),
+  };
+}
+
+/**
+ * 基于本次极速/快诊同步进度与突出维度，推荐最值得紧接着补完的 1–2 卷未完成正卷。
+ */
+export function recommendNextVolumes(state, expressVol, DATA, scores = {}, zScores = {}, limit = 2) {
+  const completed = new Set(state?.completedVolumes || []);
+  const srcCounts = new Map();
+  for (const q of expressVol?.questions || []) {
+    if (q._srcVol) srcCounts.set(q._srcVol, (srcCounts.get(q._srcVol) || 0) + 1);
+  }
+
+  const candidates = [];
+  for (const vol of Object.values(DATA?.volumes || {})) {
+    if (!vol || !vol.volume_id || vol.isExpress) continue;
+    if (completed.has(vol.volume_id)) continue;
+
+    const total = (vol.questions || []).length;
+    if (!total) continue;
+    const ansMap = state?.answersByVolume?.[vol.volume_id] || {};
+    const answered = (vol.questions || []).filter((q) => {
+      const rec = ansMap[q.id];
+      return Boolean(rec && !rec.draft && rec.value !== undefined && rec.value !== null);
+    }).length;
+    const remaining = Math.max(0, total - answered);
+    if (remaining === 0) continue;
+
+    const synced = srcCounts.get(vol.volume_id) || 0;
+    // 计算该卷内突出维度的信号强度（优先 Z 尖峰，其次偏离 50 的绝对幅度）
+    let peakDim = null;
+    let peakSignal = 0;
+    for (const d of vol.dimensions || []) {
+      const s = scores?.[d];
+      if (!Number.isFinite(s)) continue;
+      const z = Math.abs(zScores?.[d] ?? 0);
+      const sig = z * 14 + Math.abs(s - 50) * 0.6;
+      if (sig > peakSignal) {
+        peakSignal = sig;
+        peakDim = d;
+      }
+    }
+
+    // 综合排序：有来源题同步（且已答占比越高）权重最高，其次突出信号
+    const progressRatio = answered / total;
+    const rankScore = (synced > 0 ? 100 : 0) + synced * 14 + progressRatio * 45 + peakSignal * 0.8 - (vol.index || 0) * 0.2;
+
+    const estMinutes = Math.max(1, Math.round((vol.estimated_minutes || 5) * (remaining / total)));
+    const peakName = peakDim ? (DATA?.dimMap?.[peakDim]?.name || '') : '';
+    let reason = '';
+    if (synced > 0 && peakName) {
+      reason = `已自动同步 ${answered}/${total} 题，且你在此卷的「${peakName}」信号突出`;
+    } else if (synced > 0) {
+      reason = `本次作答已同步 ${answered}/${total} 题，补完剩余 ${remaining} 题即可解锁整卷深度报告`;
+    } else if (peakName) {
+      reason = `「${peakName}」已露出线索，启封本卷可画出完整维度图谱`;
+    } else {
+      reason = vol.subtitle || '补完本卷可解锁更多跨卷洞察';
+    }
+
+    candidates.push({
+      volume_id: vol.volume_id,
+      index: vol.index || 0,
+      title: vol.title,
+      subtitle: vol.subtitle || '',
+      theme_color: vol.theme_color || '#9A7B45',
+      answered,
+      total,
+      remaining,
+      estMinutes,
+      synced,
+      reason,
+      rankScore,
+    });
+  }
+
+  return candidates.sort((a, b) => b.rankScore - a.rankScore).slice(0, limit);
+}
