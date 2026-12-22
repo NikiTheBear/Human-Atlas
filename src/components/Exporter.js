@@ -1238,6 +1238,627 @@ export async function downloadComparePoster(payload, opts = {}) {
 }
 
 /* ------------------------------------------------------------
+   战报卡 3：极速 28 题 / 10 题切面快诊速写卡（1080 × 1620）
+   ------------------------------------------------------------ */
+
+export async function drawExpressPoster(payload, {
+  width = 1080,
+  height = 1620,
+  theme = 'light',
+} = {}) {
+  const {
+    title = '初见微光',
+    packId = null,
+    nickname = '',
+    answered = 0,
+    total = 28,
+    dimCount = 0,
+    maskVal = null,
+    gifts = [],
+    shadows = [],
+    dims = [],
+    dimMap = {},
+  } = payload || {};
+
+  const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
+    width, height, theme, padX: 84, headerY: 96,
+  });
+  let y = startY - 14;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText(
+    packId ? 'MICRO-DIAGNOSTIC · 10 题切面快诊战报' : 'EXPRESS ATLAS · 28 题初见微光速写',
+    padX, y,
+  );
+  ctx.letterSpacing = '0px';
+  y += 46;
+
+  /* ---------- 标题主卡 ---------- */
+  const heroH = 220;
+  roundRect(ctx, padX, y, cw, heroH, 10);
+  ctx.fillStyle = P.card;
+  ctx.fill();
+  ctx.strokeStyle = P.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = P.text;
+  ctx.font = `500 42px ${FONT_SERIF}`;
+  ctx.fillText(title, padX + 30, y + 66);
+
+  ctx.fillStyle = P.sub;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.fillText(
+    `${nickname ? `${nickname} · ` : ''}已作答 ${answered}/${total} 题 · 覆盖 ${dimCount} 条心理轴`,
+    padX + 30, y + 114,
+  );
+
+  drawText(ctx, '这是速写，不是判决书；50 分为人群中性，优先看个人突出峰谷。', padX + 30, y + 158, {
+    maxWidth: cw - 240,
+    lineHeight: 30,
+    font: `400 18px ${FONT_SANS}`,
+    color: P.faint,
+    maxLines: 2,
+  });
+
+  // 右侧：社会面具圆盾
+  const sx = padX + cw - 110;
+  const sy = y + 110;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sx, sy, 64, 0, Math.PI * 2);
+  ctx.strokeStyle = P.goldSoft;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.text;
+  ctx.font = `500 44px ${FONT_SERIF}`;
+  ctx.fillText(Number.isFinite(maskVal) ? String(Math.round(maskVal)) : '—', sx, sy + 10);
+  ctx.fillStyle = P.faint;
+  ctx.font = `400 16px ${FONT_SANS}`;
+  ctx.fillText('社会面具', sx, sy + 38);
+  ctx.restore();
+
+  y += heroH + 24;
+
+  /* ---------- 双栏：最亮三处 vs 另一面显影 ---------- */
+  const colW = (cw - 24) / 2;
+  const colH = 380;
+  const cols = [
+    {
+      x: padX,
+      kicker: 'SIGNATURE GIFTS · 最亮的三处',
+      accent: P.virtue,
+      items: (gifts || []).slice(0, 3).map((g) => ({
+        title: g.gift_title || g.name || '—',
+        desc: g.gift_desc || '',
+        score: Number.isFinite(g.strength) ? Math.round(g.strength) : null,
+      })),
+    },
+    {
+      x: padX + colW + 24,
+      kicker: 'SHADOW SIGNALS · 同形状的另一面',
+      accent: P.sin,
+      items: (shadows || []).slice(0, 3).map((s) => ({
+        title: s.shadow_title || s.name || '—',
+        desc: s.shadow_desc || '',
+        score: Number.isFinite(s.strength) ? Math.round(s.strength) : null,
+      })),
+    },
+  ];
+
+  cols.forEach((col) => {
+    roundRect(ctx, col.x, y, colW, colH, 10);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = col.accent;
+    ctx.font = `500 17px ${FONT_SANS}`;
+    ctx.letterSpacing = '2px';
+    ctx.fillText(col.kicker, col.x + 24, y + 38);
+    ctx.letterSpacing = '0px';
+
+    let iy = y + 76;
+    if (!col.items.length) {
+      ctx.fillStyle = P.faint;
+      ctx.font = `400 19px ${FONT_SANS}`;
+      ctx.fillText('暂无显著信号，完成更多题后显影。', col.x + 24, iy);
+    } else {
+      col.items.forEach((it) => {
+        ctx.fillStyle = P.text;
+        ctx.font = `500 22px ${FONT_SERIF}`;
+        ctx.fillText(it.title, col.x + 24, iy);
+        if (it.score !== null) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = col.accent;
+          ctx.font = `500 20px ${FONT_SERIF}`;
+          ctx.fillText(String(it.score), col.x + colW - 24, iy);
+          ctx.textAlign = 'left';
+        }
+        iy = drawText(ctx, it.desc, col.x + 24, iy + 28, {
+          maxWidth: colW - 48,
+          lineHeight: 26,
+          font: `400 17px ${FONT_SANS}`,
+          color: P.sub,
+          maxLines: 2,
+        }) + 18;
+      });
+    }
+  });
+  y += colH + 28;
+
+  /* ---------- Top 6 突出维度刻度轨 ---------- */
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.faint;
+  ctx.font = `400 18px ${FONT_SANS}`;
+  ctx.letterSpacing = '3px';
+  ctx.fillText('DIMENSION SPECTRUM · 本次突出维度（中线 50 为中性）', padX, y);
+  ctx.letterSpacing = '0px';
+  y += 28;
+
+  const rankedDims = [...(dims || [])]
+    .filter((d) => Number.isFinite(d.score))
+    .sort((a, b) => Math.abs(b.score - 50) - Math.abs(a.score - 50))
+    .slice(0, 6);
+
+  rankedDims.forEach((d) => {
+    const rowH = 74;
+    roundRect(ctx, padX, y, cw, rowH, 6);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const label = dimMap?.[d.id]?.name || d.id;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.text;
+    ctx.font = `500 21px ${FONT_SERIF}`;
+    ctx.fillText(label, padX + 22, y + 44);
+
+    const bx = padX + 270;
+    const bw = 510;
+    const by = y + 37;
+    const midX = bx + bw * 0.5;
+    ctx.fillStyle = P.border;
+    ctx.fillRect(bx, by - 3, bw, 6);
+    ctx.fillStyle = P.faint;
+    ctx.fillRect(midX - 1, by - 10, 2, 20);
+
+    const frac = Math.max(0, Math.min(100, d.score)) / 100;
+    const px = bx + bw * frac;
+    ctx.fillStyle = d.score >= 50 ? P.gold : P.sin;
+    ctx.fillRect(Math.min(midX, px), by - 4, Math.max(4, Math.abs(px - midX)), 8);
+    ctx.beginPath();
+    ctx.arc(px, by, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = d.score >= 50 ? P.gold : P.sin;
+    ctx.font = `500 25px ${FONT_SERIF}`;
+    ctx.fillText(String(Math.round(d.score)), padX + cw - 22, y + 45);
+    y += rowH + 12;
+  });
+
+  return finishPosterFrame(canvas, ctx, { width, height, padX, P });
+}
+
+export async function exportExpressPoster(payload, opts = {}) {
+  const canvas = await drawExpressPoster(payload, opts);
+  return canvasToPngBlob(canvas);
+}
+
+export async function downloadExpressPoster(payload, opts = {}) {
+  const blob = await exportExpressPoster(payload, opts);
+  const tag = payload?.packId ? `pack-${payload.packId}` : 'express';
+  const name = `human-atlas-${tag}-${Date.now()}.png`;
+  downloadBlob(name, blob);
+  return name;
+}
+
+/* ------------------------------------------------------------
+   战报卡 4：乔哈里窗印象盲盒四象限战报（1080 × 1620）
+   ------------------------------------------------------------ */
+
+export async function drawJohariPoster(payload, {
+  width = 1080,
+  height = 1620,
+  theme = 'light',
+} = {}) {
+  const {
+    title = '乔哈里窗 · 印象盲盒',
+    subtitle = '',
+    res = { open: [], blind: [], facade: [], unknown: [], agreement: null },
+    summary = '',
+    divergences = [],
+    dimMap = {},
+  } = payload || {};
+
+  const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
+    width, height, theme, padX: 84, headerY: 96,
+  });
+  let y = startY - 14;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText('JOHARI WINDOW · 印象盲盒四象限战报', padX, y);
+  ctx.letterSpacing = '0px';
+  y += 46;
+
+  /* ---------- 顶卡：标题 + 一致度圆盾 ---------- */
+  const heroH = 210;
+  roundRect(ctx, padX, y, cw, heroH, 10);
+  ctx.fillStyle = P.card;
+  ctx.fill();
+  ctx.strokeStyle = P.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = P.text;
+  ctx.font = `500 36px ${FONT_SERIF}`;
+  ctx.fillText(title, padX + 30, y + 66);
+
+  drawText(ctx, subtitle || '自评与他评的对照：公开、盲区、隐藏与未知潜能。', padX + 30, y + 112, {
+    maxWidth: cw - 250,
+    lineHeight: 30,
+    font: `400 19px ${FONT_SANS}`,
+    color: P.sub,
+    maxLines: 3,
+  });
+
+  const sx = padX + cw - 112;
+  const sy = y + 105;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sx, sy, 66, 0, Math.PI * 2);
+  ctx.strokeStyle = P.goldSoft;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.text;
+  ctx.font = `500 44px ${FONT_SERIF}`;
+  ctx.fillText(Number.isFinite(res.agreement) ? `${Math.round(res.agreement)}%` : '—', sx, sy + 10);
+  ctx.fillStyle = P.faint;
+  ctx.font = `400 16px ${FONT_SANS}`;
+  ctx.fillText('内外一致度', sx, sy + 38);
+  ctx.restore();
+
+  y += heroH + 24;
+
+  /* ---------- 2×2 四象限 ---------- */
+  const cellW = (cw - 22) / 2;
+  const cellH = 385;
+  const cells = [
+    { no: '01', name: '公开区', sub: '彼此看见的共识', rows: res.open || [], color: P.virtue },
+    { no: '02', name: '盲区', sub: '别人看见、自己未察觉', rows: res.blind || [], color: P.sin },
+    { no: '03', name: '隐藏区', sub: '内在很强、但藏得较深', rows: res.facade || [], color: P.gold },
+    { no: '04', name: '未知潜能区', sub: '双方都尚未触及的留白', rows: res.unknown || [], color: P.faint },
+  ];
+
+  cells.forEach((c, idx) => {
+    const cx = padX + (idx % 2) * (cellW + 22);
+    const cy = y + Math.floor(idx / 2) * (cellH + 22);
+
+    roundRect(ctx, cx, cy, cellW, cellH, 10);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.color;
+    ctx.font = `500 16px ${FONT_SANS}`;
+    ctx.fillText(c.no, cx + 24, cy + 38);
+
+    ctx.fillStyle = P.text;
+    ctx.font = `500 26px ${FONT_SERIF}`;
+    ctx.fillText(`${c.name}（${c.rows.length}）`, cx + 56, cy + 40);
+
+    ctx.fillStyle = P.faint;
+    ctx.font = `400 17px ${FONT_SANS}`;
+    ctx.fillText(c.sub, cx + 24, cy + 72);
+
+    hairline(ctx, cx + 24, cy + 88, cx + cellW - 24, P.border);
+
+    let ry = cy + 124;
+    if (!c.rows.length) {
+      ctx.fillStyle = P.faint;
+      ctx.font = `400 18px ${FONT_SANS}`;
+      ctx.fillText('这一区目前为空。', cx + 24, ry);
+    } else {
+      c.rows.slice(0, 6).forEach((r) => {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = P.text;
+        ctx.font = `400 20px ${FONT_SANS}`;
+        ctx.fillText(dimMap?.[r.dim]?.name || r.dim, cx + 24, ry);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = c.color;
+        ctx.font = `500 20px ${FONT_SERIF}`;
+        ctx.fillText(`${r.self} / ${r.friend}`, cx + cellW - 24, ry);
+        ry += 40;
+      });
+    }
+  });
+
+  y += cellH * 2 + 44;
+
+  /* ---------- 底部总结或情境面具分歧 ---------- */
+  const remainH = height - 130 - y;
+  if (remainH >= 150) {
+    roundRect(ctx, padX, y, cw, Math.min(250, remainH), 10);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    if (divergences && divergences.length) {
+      ctx.fillStyle = P.gold;
+      ctx.font = `500 18px ${FONT_SANS}`;
+      ctx.letterSpacing = '2px';
+      ctx.fillText('CONTEXTUAL MASK · 不同好友眼中的最大反差', padX + 26, y + 40);
+      ctx.letterSpacing = '0px';
+      let dy = y + 80;
+      divergences.slice(0, 3).forEach((d) => {
+        const line = `· ${dimMap?.[d.dim]?.name || d.dim}（反差 ${d.spread}）：${d.maxBy.name} 眼里 ${d.max} vs ${d.minBy.name} 眼里 ${d.min}`;
+        dy = drawText(ctx, line, padX + 26, dy, {
+          maxWidth: cw - 52,
+          lineHeight: 34,
+          font: `400 19px ${FONT_SANS}`,
+          color: P.text,
+          maxLines: 2,
+        }) + 8;
+      });
+    } else {
+      ctx.fillStyle = P.gold;
+      ctx.font = `500 18px ${FONT_SANS}`;
+      ctx.letterSpacing = '2px';
+      ctx.fillText('MIRROR NOTE · 象限解读（格式：自评 / 他评）', padX + 26, y + 40);
+      ctx.letterSpacing = '0px';
+      drawText(ctx, summary || '这是他人视角下的一个切面，用来看见平时看不见的自己。', padX + 26, y + 84, {
+        maxWidth: cw - 52,
+        lineHeight: 34,
+        font: `400 20px ${FONT_SANS}`,
+        color: P.sub,
+        maxLines: 4,
+      });
+    }
+  }
+
+  return finishPosterFrame(canvas, ctx, { width, height, padX, P });
+}
+
+export async function exportJohariPoster(payload, opts = {}) {
+  const canvas = await drawJohariPoster(payload, opts);
+  return canvasToPngBlob(canvas);
+}
+
+export async function downloadJohariPoster(payload, opts = {}) {
+  const blob = await exportJohariPoster(payload, opts);
+  const name = `human-atlas-johari-${Date.now()}.png`;
+  downloadBlob(name, blob);
+  return name;
+}
+
+/* ------------------------------------------------------------
+   战报卡 5：3–6 人群像星图小队战报（1080 × 1720）
+   ------------------------------------------------------------ */
+
+export async function drawSquadPoster(payload, {
+  width = 1080,
+  height = 1720,
+  theme = 'light',
+} = {}) {
+  const {
+    members = [],
+    roles = [],
+    roleMetaFn = null,
+    aff = { matrix: [], best: null, worst: null },
+    cov = { gaps: [], strong: [] },
+    charter = [],
+  } = payload || {};
+
+  const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
+    width, height, theme, padX: 84, headerY: 96,
+  });
+  let y = startY - 14;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText(`SQUAD ATLAS · ${members.length} 人群像星图战报`, padX, y);
+  ctx.letterSpacing = '0px';
+  y += 46;
+
+  /* ---------- 标题与最合拍/最需留意组合 ---------- */
+  const heroH = 186;
+  roundRect(ctx, padX, y, cw, heroH, 10);
+  ctx.fillStyle = P.card;
+  ctx.fill();
+  ctx.strokeStyle = P.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = P.text;
+  ctx.font = `500 38px ${FONT_SERIF}`;
+  ctx.fillText(`一支 ${members.length} 人队伍的隐形生态`, padX + 30, y + 64);
+
+  const pairLine = aff?.best
+    ? `最合拍：${members[aff.best.i]?.name} × ${members[aff.best.j]?.name}（${aff.best.score}）`
+      + (aff.worst && aff.worst !== aff.best
+        ? `   ·   最需对齐：${members[aff.worst.i]?.name} × ${members[aff.worst.j]?.name}（${aff.worst.score}）`
+        : '')
+    : '六大隐形角色自动分配与能力覆盖图谱';
+  drawText(ctx, pairLine, padX + 30, y + 114, {
+    maxWidth: cw - 60,
+    lineHeight: 32,
+    font: `400 20px ${FONT_SANS}`,
+    color: P.gold,
+    maxLines: 2,
+  });
+
+  y += heroH + 22;
+
+  /* ---------- 小队生态位角色卡（两列） ---------- */
+  const cardW = (cw - 20) / 2;
+  const cardH = roles.length > 4 ? 132 : 156;
+  roles.slice(0, 6).forEach((m, idx) => {
+    const cx = padX + (idx % 2) * (cardW + 20);
+    const cy = y + Math.floor(idx / 2) * (cardH + 14);
+    const meta = typeof roleMetaFn === 'function' ? roleMetaFn(m.role) : null;
+
+    roundRect(ctx, cx, cy, cardW, cardH, 8);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.text;
+    ctx.font = `500 24px ${FONT_SERIF}`;
+    ctx.fillText(m.name, cx + 20, cy + 40);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = P.gold;
+    ctx.font = `500 20px ${FONT_SERIF}`;
+    ctx.fillText(`${meta?.name || m.role || '—'} · ${Math.round(m.roleFit || 0)}`, cx + cardW - 20, cy + 40);
+
+    drawText(ctx, meta?.desc || '', cx + 20, cy + 74, {
+      maxWidth: cardW - 40,
+      lineHeight: 26,
+      font: `400 16.5px ${FONT_SANS}`,
+      color: P.sub,
+      maxLines: roles.length > 4 ? 2 : 3,
+    });
+  });
+
+  const rowsUsed = Math.ceil(Math.min(roles.length, 6) / 2);
+  y += rowsUsed * (cardH + 14) + 14;
+
+  /* ---------- N × N 缘分矩阵 ---------- */
+  const n = Math.min(members.length, 6);
+  if (n >= 3 && aff?.matrix?.length) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.faint;
+    ctx.font = `400 18px ${FONT_SANS}`;
+    ctx.letterSpacing = '3px';
+    ctx.fillText('AFFINITY MATRIX · 两两缘分矩阵（克隆上限 81.1 / A 级 ≥75）', padX, y);
+    ctx.letterSpacing = '0px';
+    y += 24;
+
+    const headW = 136;
+    const cellW = (cw - headW) / n;
+    const cellH = n <= 4 ? 54 : 46;
+    const tblH = cellH * (n + 1);
+
+    roundRect(ctx, padX, y, cw, tblH, 8);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    for (let j = 0; j < n; j += 1) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = P.sub;
+      ctx.font = `500 17px ${FONT_SANS}`;
+      ctx.fillText(String(members[j].name).slice(0, 5), padX + headW + j * cellW + cellW / 2, y + cellH / 2 + 6);
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      const ry = y + (i + 1) * cellH;
+      hairline(ctx, padX, ry, padX + cw, P.border);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = P.text;
+      ctx.font = `500 17px ${FONT_SANS}`;
+      ctx.fillText(String(members[i].name).slice(0, 6), padX + 16, ry + cellH / 2 + 6);
+
+      for (let j = 0; j < n; j += 1) {
+        const v = aff.matrix[i]?.[j];
+        const cx = padX + headW + j * cellW;
+        if (i !== j && Number.isFinite(v)) {
+          const alpha = Math.max(0.05, Math.min(0.45, ((v - 40) / 45) * 0.45));
+          ctx.fillStyle = theme === 'dark' ? `rgba(212,180,123,${alpha})` : `rgba(154,123,69,${alpha})`;
+          ctx.fillRect(cx + 3, ry + 3, cellW - 6, cellH - 6);
+        }
+        ctx.textAlign = 'center';
+        ctx.fillStyle = i === j ? P.faint : P.text;
+        ctx.font = `500 19px ${FONT_SERIF}`;
+        ctx.fillText(Number.isFinite(v) ? String(Math.round(v)) : '—', cx + cellW / 2, ry + cellH / 2 + 6);
+      }
+    }
+    y += tblH + 24;
+  }
+
+  /* ---------- 底部双栏：共同短板 vs 小队相处公约 ---------- */
+  const remainH = height - 130 - y;
+  if (remainH >= 150) {
+    const bw = (cw - 22) / 2;
+    const bh = Math.min(260, remainH);
+
+    const gapLines = (cov?.gaps || []).length
+      ? cov.gaps.slice(0, 4).map((g) => `· ${g.name}（最高 ${g.max} / 均 ${g.avg}）`)
+      : ['· 15 条核心能力轴全员均有覆盖，暂无明显结构缺口'];
+    const charterLines = (charter || []).slice(0, 2).map((ln) => `· ${ln}`);
+
+    [
+      { x: padX, title: '共同短板预警', color: P.sin, lines: gapLines },
+      { x: padX + bw + 22, title: '小队相处公约', color: P.virtue, lines: charterLines },
+    ].forEach((b) => {
+      roundRect(ctx, b.x, y, bw, bh, 8);
+      ctx.fillStyle = P.card;
+      ctx.fill();
+      ctx.strokeStyle = P.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = b.color;
+      ctx.font = `500 18px ${FONT_SANS}`;
+      ctx.letterSpacing = '2px';
+      ctx.fillText(b.title, b.x + 22, y + 38);
+      ctx.letterSpacing = '0px';
+
+      drawText(ctx, b.lines.join('\n'), b.x + 22, y + 76, {
+        maxWidth: bw - 44,
+        lineHeight: 30,
+        font: `400 17.5px ${FONT_SANS}`,
+        color: P.text,
+        maxLines: 6,
+      });
+    });
+  }
+
+  return finishPosterFrame(canvas, ctx, { width, height, padX, P });
+}
+
+export async function exportSquadPoster(payload, opts = {}) {
+  const canvas = await drawSquadPoster(payload, opts);
+  return canvasToPngBlob(canvas);
+}
+
+export async function downloadSquadPoster(payload, opts = {}) {
+  const blob = await exportSquadPoster(payload, opts);
+  const name = `human-atlas-squad-${Date.now()}.png`;
+  downloadBlob(name, blob);
+  return name;
+}
+
+/* ------------------------------------------------------------
    Markdown
    ------------------------------------------------------------ */
 

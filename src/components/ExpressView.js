@@ -12,6 +12,7 @@ import {
   resetExpress, previewResetExpress, recommendNextVolumes, expressProgress, expressDimCoverage,
 } from '../core/express.js';
 import { confirmDialog } from './Dialogs.js';
+import { downloadExpressPoster } from './Exporter.js';
 
 /* ------------------------------------------------------------
    入口页
@@ -194,6 +195,51 @@ export function renderExpressResult(root, ctx) {
     ]));
   });
   wrap.appendChild(stats);
+
+  /* ---------- 速写/微诊专属战报卡 PNG ---------- */
+  const exportExpressPng = async (theme, btn, idleText) => {
+    btn.disabled = true;
+    btn.textContent = '绘制中…';
+    try {
+      const name = await downloadExpressPoster({
+        title: vol.title,
+        packId: vol.packId,
+        nickname: state.nickname || '',
+        answered: answeredCount,
+        total: vol.questions.length,
+        dimCount: dims.length,
+        maskVal,
+        gifts,
+        shadows,
+        dims,
+        dimMap: DATA.dimMap,
+      }, { theme });
+      toast(`已保存 ${name}`);
+    } catch (err) {
+      console.error(err);
+      toast('战报图生成失败');
+    }
+    btn.textContent = idleText;
+    btn.disabled = false;
+  };
+  wrap.appendChild(el('div', { class: 'cmp-share-bar', id: 'express-share-bar', style: { marginBottom: '18px' } }, [
+    el('span', {
+      class: 'cmp-share-bar__label',
+      text: vol.packId ? '导出 10 题切面快诊战报 PNG：' : '导出 28 题初见微光速写战报 PNG：',
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--solid',
+      text: '象牙战报卡',
+      onclick: (e) => exportExpressPng('light', e.currentTarget, '象牙战报卡'),
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      text: '黑金战报卡',
+      onclick: (e) => exportExpressPng('dark', e.currentTarget, '黑金战报卡'),
+    }),
+  ]));
 
   /* ---------- 王牌天赋 / 阴影预警 ---------- */
   if (gifts.length) {

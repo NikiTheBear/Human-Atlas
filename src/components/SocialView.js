@@ -8,6 +8,7 @@ import { el, round, toast, copyText, downloadText, uid } from '../core/utils.js'
 import { radarSvg } from '../viz/radarSvg.js';
 import { decodeSoulCode, encodeSoulCode, save, loadSavedPeers, savePeer } from '../core/storage.js';
 import { buildSquadPrompt } from '../core/dossierCore.js';
+import { downloadJohariPoster, downloadSquadPoster } from './Exporter.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari,
   johariResult, aggregateJohariReplies, fillName,
@@ -327,6 +328,42 @@ function buildJohariInbox(state, DATA) {
       text: summaryForSelf(viewRes, isConsensus ? `这 ${agg.count} 位朋友` : currentItem.name),
     }));
 
+    const exportInboxJohari = async (theme, btn, idle) => {
+      btn.disabled = true;
+      btn.textContent = '绘制中…';
+      try {
+        const fname = await downloadJohariPoster({
+          title: viewTitle,
+          subtitle: Number.isFinite(viewRes.agreement) ? `内外一致度 ${viewRes.agreement}% · ${state.nickname || '个人档案'}` : '',
+          res: viewRes,
+          summary: summaryForSelf(viewRes, isConsensus ? `这 ${agg.count} 位朋友` : currentItem.name),
+          divergences: isConsensus ? agg.divergences : [],
+          dimMap: DATA.dimMap,
+        }, { theme });
+        toast(`已保存 ${fname}`);
+      } catch (err) {
+        console.error(err);
+        toast('战报图生成失败');
+      }
+      btn.textContent = idle;
+      btn.disabled = false;
+    };
+    board.appendChild(el('div', { class: 'cmp-share-bar', id: 'johari-inbox-share' }, [
+      el('span', { class: 'cmp-share-bar__label', text: '导出乔哈里窗战报 PNG：' }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--solid',
+        text: '象牙盲盒卡',
+        onclick: (e) => exportInboxJohari('light', e.currentTarget, '象牙盲盒卡'),
+      }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost',
+        text: '黑金盲盒卡',
+        onclick: (e) => exportInboxJohari('dark', e.currentTarget, '黑金盲盒卡'),
+      }),
+    ]));
+
     // 多好友情境面具分歧榜
     if (agg.count >= 2 && agg.divergences.length) {
       const divBox = el('div', { class: 'johari-div' });
@@ -529,6 +566,32 @@ function showQuadrants(box, dec, guesses, DATA, name, guestName = '') {
     }),
     el('button', {
       class: 'btn',
+      type: 'button',
+      text: '保存战报 PNG',
+      onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = '绘制中…';
+        try {
+          const curTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+          const fname = await downloadJohariPoster({
+            title: `你眼中的 ${name}`,
+            subtitle: Number.isFinite(res.agreement) ? `你眼中的TA vs TA自评一致度 ${res.agreement}%` : '',
+            res,
+            summary: summaryOf(res, name),
+            dimMap: DATA.dimMap,
+          }, { theme: curTheme });
+          toast(`已保存 ${fname}`);
+        } catch (err) {
+          console.error(err);
+          toast('战报图生成失败');
+        }
+        btn.textContent = '保存战报 PNG';
+        btn.disabled = false;
+      },
+    }),
+    el('button', {
+      class: 'btn btn--ghost',
       type: 'button',
       text: '下载结果',
       onclick: () => {
@@ -746,6 +809,43 @@ function renderSquadResult(box, members, DATA) {
   const aff = affinityMatrix(members, DATA);
   const cov = coverage(members, DATA);
   const charter = squadCharter(members, roles, cov.gaps);
+
+  /* ---- 群像星图专属战报 PNG ---- */
+  const exportSquadPng = async (theme, btn, idle) => {
+    btn.disabled = true;
+    btn.textContent = '绘制中…';
+    try {
+      const fname = await downloadSquadPoster({
+        members,
+        roles,
+        roleMetaFn: roleMeta,
+        aff,
+        cov,
+        charter,
+      }, { theme });
+      toast(`已保存 ${fname}`);
+    } catch (err) {
+      console.error(err);
+      toast('群像战报生成失败');
+    }
+    btn.textContent = idle;
+    btn.disabled = false;
+  };
+  box.appendChild(el('div', { class: 'cmp-share-bar', id: 'squad-share-bar', style: { marginTop: '0', marginBottom: '22px' } }, [
+    el('span', { class: 'cmp-share-bar__label', text: '导出小队群像星图战报 PNG：' }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--solid',
+      text: '群像战报 · 象牙版',
+      onclick: (e) => exportSquadPng('light', e.currentTarget, '群像战报 · 象牙版'),
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      text: '群像战报 · 黑金版',
+      onclick: (e) => exportSquadPng('dark', e.currentTarget, '群像战报 · 黑金版'),
+    }),
+  ]));
 
   /* ---- 生态位 ---- */
   box.appendChild(socialHead('01', '小队生态位', `${members.length} 人 · 六种角色自动分配`));
