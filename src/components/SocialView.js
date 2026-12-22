@@ -4,11 +4,12 @@
    · SquadView：3–6 人群像星图
    ============================================================ */
 
-import { el, round, toast, copyText, downloadText } from '../core/utils.js';
+import { el, round, toast, copyText, downloadText, uid } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
-import { decodeSoulCode } from '../core/storage.js';
+import { decodeSoulCode, save } from '../core/storage.js';
 import {
-  JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari, johariResult, fillName,
+  JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari,
+  johariResult, aggregateJohariReplies, fillName,
 } from '../core/johari.js';
 import {
   assignRoles, roleMeta, affinityMatrix, coverage, squadCharter, SQUAD_ROLES,
@@ -78,51 +79,335 @@ export function renderJohari(root, ctx) {
   });
   wrap.appendChild(stats);
 
-  if (dims.length < 8) {
+  if (dims.length >= 8) {
+    const jCode = encodeJohari(state.computedScores, state.nickname || '');
+    const isFile = typeof location !== 'undefined' && location.protocol === 'file:';
+    const url = `${location.origin}${location.pathname}#/johari/${jCode}`;
+
+    if (isFile) {
+      wrap.appendChild(el('p', {
+        class: 'notice',
+        style: { marginBottom: '12px' },
+        html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg><span>当前为本地离线单文件模式，<code>file://</code> 链接无法直接发给他人；请点击下方「复制印象码」发送 <code>HA4J-</code> 短码给好友。</span>',
+      }));
+    }
+
+    const linkBox = el('div', { class: 'code-box', text: isFile ? jCode : url });
+    wrap.appendChild(linkBox);
+
+    wrap.appendChild(el('div', { class: 'express-actions' }, [
+      !isFile ? el('button', {
+        class: 'btn btn--solid',
+        type: 'button',
+        text: '复制邀请链接',
+        onclick: async () => {
+          const ok = await copyText(url);
+          toast(ok ? '已复制，发给朋友即可' : '复制失败，请手动选择');
+        },
+      }) : null,
+      el('button', {
+        class: isFile ? 'btn btn--solid' : 'btn',
+        type: 'button',
+        text: '复制印象码',
+        onclick: async () => {
+          const ok = await copyText(jCode);
+          toast(ok ? '已复制 HA4J- 短码' : '复制失败');
+        },
+      }),
+      el('a', { class: 'btn btn--ghost', href: '#/', text: '返回大厅' }),
+    ]));
+
+    wrap.appendChild(el('p', {
+      class: 'notice',
+      style: { marginTop: '18px' },
+      html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg><span>印象码只包含你的 12 个维度分数与昵称，不含任何答题原文。好友提交后会得到一条 <code>HA4J-</code> 回传码，发回给你后在下方粘贴即可拆开盲盒。</span>',
+    }));
+
+    /* ---------- 拆开好友回传盲盒（单人四象限 + 多好友共识与情境分歧） ---------- */
+    wrap.appendChild(buildJohariInbox(state, DATA));
+  } else {
     wrap.appendChild(el('p', {
       class: 'sandbox__hint',
       style: { marginTop: '16px' },
-      text: '你的核心显性维度还不够（至少需要 8 个）。先完成 2–3 卷再来生成印象盲盒。',
+      text: '你的核心显性维度还不够（至少需要 8 个）。先完成 2–3 卷再来生成你自己的印象盲盒邀请。',
     }));
     wrap.appendChild(el('div', { class: 'express-actions' }, [
       el('a', { class: 'btn btn--solid', href: '#/', text: '去作答' }),
     ]));
-    return;
   }
 
-  const jCode = encodeJohari(state.computedScores, state.nickname || '');
-  const url = `${location.origin}${location.pathname}#/johari/${jCode}`;
-
-  const linkBox = el('div', { class: 'code-box', text: url });
-  wrap.appendChild(linkBox);
-
-  wrap.appendChild(el('div', { class: 'express-actions' }, [
+  /* ---------- 收到好友的 HA4J- 印象码：直接进入盲猜（不要求本人已测） ---------- */
+  const guestCard = el('section', { class: 'johari-box', id: 'johari-guest-entry' });
+  guestCard.appendChild(socialHead('GO', '收到朋友的印象码？', '粘贴朋友发来的 HA4J- 印象码（或整条邀请链接），直接帮 TA 盲猜 12 题'));
+  const guestInput = el('textarea', {
+    class: 'field field--code',
+    rows: '2',
+    placeholder: '粘贴 HA4J-xxxxxxx 或含 #/johari/HA4J-... 的邀请链接',
+  });
+  const goGuest = () => {
+    const raw = guestInput.value.trim();
+    const m = raw.match(/HA4J-[A-Za-z0-9\-_\s]+/i);
+    const candidate = m ? m[0].replace(/\s+/g, '') : raw.replace(/\s+/g, '');
+    const dec = decodeJohari(candidate);
+    if (!dec.ok) {
+      toast(dec.error || '未识别到有效的 HA4J- 印象码');
+      return;
+    }
+    go(`#/johari/${encodeURIComponent(candidate)}`);
+  };
+  guestCard.appendChild(guestInput);
+  guestCard.appendChild(el('div', { class: 'express-actions', style: { marginTop: '12px' } }, [
     el('button', {
-      class: 'btn btn--solid',
+      class: 'btn btn--sm btn--solid',
       type: 'button',
-      text: '复制邀请链接',
-      onclick: async () => {
-        const ok = await copyText(url);
-        toast(ok ? '已复制，发给朋友即可' : '复制失败，请手动选择');
-      },
+      text: '进入盲猜 12 题 →',
+      onclick: goGuest,
     }),
-    el('button', {
-      class: 'btn',
+  ]));
+  wrap.appendChild(guestCard);
+}
+
+const JOHARI_RELATIONS = ['朋友', '伴侣', '挚友', '同事', '家人'];
+
+function buildJohariInbox(state, DATA) {
+  const sec = el('section', { class: 'johari-box', id: 'johari-inbox' });
+  sec.appendChild(socialHead(
+    '01',
+    '拆开好友回传盲盒',
+    '粘贴 1–N 位好友发回的 HA4J- 回传码；2 位及以上自动生成多视角共识窗与「情境面具分歧榜」',
+  ));
+
+  const codeTa = el('textarea', {
+    class: 'field field--code',
+    rows: '2',
+    placeholder: '粘贴好友回传的 HA4J- 码（可多次添加不同关系圈的好友）',
+  });
+  const nameIn = el('input', {
+    class: 'field',
+    type: 'text',
+    maxlength: '12',
+    placeholder: '好友称呼（留空自动读取）',
+    style: { maxWidth: '200px' },
+  });
+  let relPick = JOHARI_RELATIONS[0];
+  const relRow = el('div', { class: 'johari-rels' });
+  const relBtns = [];
+  JOHARI_RELATIONS.forEach((rel) => {
+    const b = el('button', {
       type: 'button',
-      text: '复制印象码',
-      onclick: async () => {
-        const ok = await copyText(jCode);
-        toast(ok ? '已复制 HA4J- 短码' : '复制失败');
+      class: `johari-rel-pill${rel === relPick ? ' is-on' : ''}`,
+      text: rel,
+      onclick: () => {
+        relPick = rel;
+        relBtns.forEach((x) => x.classList.toggle('is-on', x.textContent === rel));
       },
-    }),
-    el('a', { class: 'btn btn--ghost', href: '#/', text: '返回大厅' }),
+    });
+    relBtns.push(b);
+    relRow.appendChild(b);
+  });
+
+  const board = el('div', { class: 'johari-inbox__board' });
+  let activeKey = 'consensus';
+
+  const addBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--solid',
+    text: '拆开并归档',
+    onclick: () => {
+      const raw = codeTa.value.trim();
+      const m = raw.match(/HA4J-[A-Za-z0-9\-_\s]+/i);
+      const clean = (m ? m[0] : raw).replace(/\s+/g, '');
+      const dec = decodeJohari(clean);
+      if (!dec.ok) {
+        toast(dec.error || '回传码无法解析');
+        return;
+      }
+      const list = Array.isArray(state.johariReplies) ? state.johariReplies : [];
+      state.johariReplies = list;
+      const label = nameIn.value.trim()
+        || (dec.nickname && dec.nickname !== state.nickname ? dec.nickname : '')
+        || `${relPick} ${list.length + 1}`;
+
+      const existIdx = list.findIndex((r) => r.code === clean);
+      const entry = {
+        id: existIdx >= 0 ? list[existIdx].id : uid('jr'),
+        name: label,
+        relation: relPick,
+        code: clean,
+        scores: dec.scores,
+        addedAt: Date.now(),
+      };
+      if (existIdx >= 0) list[existIdx] = entry;
+      else list.push(entry);
+
+      save(state, { immediate: true });
+      codeTa.value = '';
+      nameIn.value = '';
+      activeKey = list.length >= 2 ? 'consensus' : entry.id;
+      toast(existIdx >= 0 ? `已更新「${label}」的印象回传` : `已拆开「${label}」的印象盲盒`);
+      paint();
+    },
+  });
+
+  sec.appendChild(el('div', { class: 'johari-inbox__form' }, [
+    codeTa,
+    el('div', { class: 'johari-inbox__meta' }, [nameIn, relRow, addBtn]),
+  ]));
+  sec.appendChild(board);
+
+  function paint() {
+    board.innerHTML = '';
+    const replies = Array.isArray(state.johariReplies) ? state.johariReplies : [];
+    if (!replies.length) {
+      board.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: '还没有拆开过好友回传码。把上方链接发给朋友，收到 TA 的回传码后粘在这里即可。',
+      }));
+      return;
+    }
+
+    const agg = aggregateJohariReplies(state.computedScores, replies);
+    if (agg.count === 1) activeKey = agg.items[0].id;
+    else if (activeKey !== 'consensus' && !agg.items.some((x) => x.id === activeKey)) {
+      activeKey = 'consensus';
+    }
+
+    // 视图切换胶囊 + 删除
+    const tabBar = el('div', { class: 'johari-tabs' });
+    if (agg.count >= 2) {
+      tabBar.appendChild(el('button', {
+        type: 'button',
+        class: `johari-tab${activeKey === 'consensus' ? ' is-on' : ''}`,
+        text: `多视角共识（${agg.count} 位）`,
+        onclick: () => { activeKey = 'consensus'; paint(); },
+      }));
+    }
+    agg.items.forEach((it) => {
+      const wrapBtn = el('span', { class: `johari-tab-wrap${activeKey === it.id ? ' is-on' : ''}` });
+      wrapBtn.appendChild(el('button', {
+        type: 'button',
+        class: 'johari-tab-btn',
+        text: `${it.name} · ${it.relation}`,
+        onclick: () => { activeKey = it.id; paint(); },
+      }));
+      wrapBtn.appendChild(el('button', {
+        type: 'button',
+        class: 'johari-tab-del',
+        'aria-label': `移除 ${it.name}`,
+        text: '×',
+        onclick: () => {
+          state.johariReplies = state.johariReplies.filter((x) => x.id !== it.id);
+          save(state, { immediate: true });
+          toast(`已移除「${it.name}」`);
+          paint();
+        },
+      }));
+      tabBar.appendChild(wrapBtn);
+    });
+    board.appendChild(tabBar);
+
+    const isConsensus = activeKey === 'consensus' && agg.count >= 2;
+    const currentItem = isConsensus ? null : agg.items.find((x) => x.id === activeKey) || agg.items[0];
+    const viewRes = isConsensus ? agg.consensus : currentItem.result;
+    const viewTitle = isConsensus
+      ? `多视角共识乔哈里窗（${agg.count} 位好友均值）`
+      : `${currentItem.name}（${currentItem.relation}）眼中的你`;
+
+    renderQuadrantGrid(board, viewRes, DATA, {
+      title: viewTitle,
+      hint: Number.isFinite(viewRes.agreement)
+        ? `${isConsensus ? '群体平均视角' : `${currentItem.name} 视角`}与你自评一致度 ${viewRes.agreement}%`
+        : '',
+      scoreCaption: '格式为：你的自评分 / 好友看到的（均值）',
+    });
+
+    board.appendChild(el('p', {
+      class: 'sandbox__lead',
+      text: summaryForSelf(viewRes, isConsensus ? `这 ${agg.count} 位朋友` : currentItem.name),
+    }));
+
+    // 多好友情境面具分歧榜
+    if (agg.count >= 2 && agg.divergences.length) {
+      const divBox = el('div', { class: 'johari-div' });
+      divBox.appendChild(el('div', { class: 'section-head' }, [
+        el('h3', { text: '情境面具分歧榜' }),
+        el('div', { class: 'section-head__hint', text: '不同关系里的朋友对你的判断反差越大，越可能存在情境面具切换' }),
+      ]));
+      const divList = el('div', { class: 'johari-div__list' });
+      agg.divergences.slice(0, 5).forEach((d) => {
+        divList.appendChild(el('div', { class: 'johari-div__row' }, [
+          el('div', { class: 'johari-div__head' }, [
+            el('b', { text: labelOfLocal(d.dim, DATA) }),
+            el('span', { class: 'johari-div__spread', text: `反差 ${d.spread} 分 · 你自评 ${d.self ?? '—'}` }),
+          ]),
+          el('div', {
+            class: 'johari-div__detail',
+            text: `${d.maxBy.name}（${d.maxBy.relation}）眼里 ${d.max} vs ${d.minBy.name}（${d.minBy.relation}）眼里 ${d.min}`,
+          }),
+        ]));
+      });
+      divBox.appendChild(divList);
+      board.appendChild(divBox);
+    }
+  }
+
+  paint();
+  return sec;
+}
+
+function renderQuadrantGrid(container, res, DATA, { title, hint, scoreCaption }) {
+  container.appendChild(el('div', { class: 'section-head' }, [
+    el('h2', { text: title }),
+    el('div', { class: 'section-head__hint', text: hint || '' }),
   ]));
 
-  wrap.appendChild(el('p', {
-    class: 'notice',
-    style: { marginTop: '22px' },
-    html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg><span>印象码只包含你的 12 个维度分数与昵称，不含任何答题原文。好友提交后得到的回传码同样是纯本地的，不需要联网。</span>',
-  }));
+  const grid = el('div', { class: 'johari-grid' });
+  const cell = (key, cellTitle, sub, rows, no) => {
+    const c = el('div', { class: `johari-cell is-${key}` });
+    c.appendChild(el('div', { class: 'johari-cell__top' }, [
+      el('span', { class: 'johari-cell__no', text: no }),
+      el('h3', { text: cellTitle }),
+    ]));
+    c.appendChild(el('p', { class: 'johari-cell__sub', text: sub }));
+    if (!rows.length) {
+      c.appendChild(el('p', { class: 'sandbox__hint', text: '这一区目前是空的。' }));
+    } else {
+      const list = el('div', { class: 'johari-cell__list' });
+      rows.forEach((r) => {
+        list.appendChild(el('div', { class: 'johari-cell__row' }, [
+          el('span', { text: labelOfLocal(r.dim, DATA) }),
+          el('b', { text: `${r.self} / ${r.friend}` }),
+        ]));
+      });
+      c.appendChild(list);
+      c.appendChild(el('p', {
+        class: 'sandbox__hint',
+        style: { marginTop: '8px' },
+        text: scoreCaption,
+      }));
+    }
+    return c;
+  };
+
+  grid.appendChild(cell('open', '公开区', '你们看法一致的地方', res.open, '01'));
+  grid.appendChild(cell('blind', '盲区', '好友看见、你自己没注意到的', res.blind, '02'));
+  grid.appendChild(cell('facade', '隐藏区', '你心里很强、但藏得较深的', res.facade, '03'));
+  grid.appendChild(cell('unknown', '未知潜能区', '双方都尚未触及的留白', res.unknown, '04'));
+  container.appendChild(grid);
+}
+
+function summaryForSelf(res, fromName) {
+  const parts = [`基于 ${fromName} 的反馈：`];
+  if (res.blind.length) {
+    parts.push(`有 ${res.blind.length} 处进入了「盲区」——这是你在别人面前显露、但自己未必察觉的气质。`);
+  }
+  if (res.facade.length) {
+    parts.push(`另有 ${res.facade.length} 处在「隐藏区」——你内在其实很强，但平时不太向对方展示。`);
+  }
+  if (!res.blind.length && !res.facade.length) {
+    parts.push('对方眼中的你与你对自己的认知高度重合，你在这个关系里几乎不戴面具。');
+  }
+  return parts.join('');
 }
 
 function renderJohariGuest(wrap, dec, DATA) {
@@ -171,6 +456,14 @@ function renderJohariGuest(wrap, dec, DATA) {
     form.appendChild(card);
   });
 
+  const guestNameInput = el('input', {
+    class: 'field',
+    type: 'text',
+    maxlength: '12',
+    placeholder: '你的称呼（选填，会写入回传码方便对方识别）',
+    style: { maxWidth: '340px', marginBottom: '14px' },
+  });
+
   const submitBtn = el('button', {
     class: 'btn btn--solid',
     type: 'button',
@@ -182,13 +475,14 @@ function renderJohariGuest(wrap, dec, DATA) {
       const guesses = JOHARI_DIMS
         .filter((d) => picks[d] !== undefined)
         .map((d) => ({ dim: d, pick: picks[d] }));
-      showQuadrants(resultBox, dec, guesses, DATA, name);
+      showQuadrants(resultBox, dec, guesses, DATA, name, guestNameInput.value.trim());
       submitBtn.disabled = true;
       submitBtn.textContent = '已完成';
       resultBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
   });
 
+  wrap.appendChild(el('div', { style: { marginTop: '18px' } }, [guestNameInput]));
   wrap.appendChild(el('div', { class: 'express-actions' }, [submitBtn]));
 
   function checkReady() {
@@ -204,59 +498,22 @@ function renderJohariGuest(wrap, dec, DATA) {
   checkReady();
 }
 
-function showQuadrants(box, dec, guesses, DATA, name) {
+function showQuadrants(box, dec, guesses, DATA, name, guestName = '') {
   box.innerHTML = '';
   const res = johariResult(dec.scores, guesses);
 
-  const head1 = el('div', { class: 'section-head' }, [
-    el('h2', { text: '乔哈里窗' }),
-    el('div', {
-      class: 'section-head__hint',
-      text: Number.isFinite(res.agreement) ? `你眼中的TA vs TA眼中的自己，一致度 ${res.agreement}%` : '',
-    }),
-  ]);
-  box.appendChild(head1);
-
-  const grid = el('div', { class: 'johari-grid' });
-  const cell = (key, title, sub, rows, color) => {
-    const c = el('div', { class: `johari-cell is-${key}` });
-    c.appendChild(el('div', { class: 'johari-cell__top' }, [
-      el('span', { class: 'johari-cell__no', text: color }),
-      el('h3', { text: title }),
-    ]));
-    c.appendChild(el('p', { class: 'johari-cell__sub', text: sub }));
-    if (!rows.length) {
-      c.appendChild(el('p', { class: 'sandbox__hint', text: '这一区目前是空的。' }));
-    } else {
-      const list = el('div', { class: 'johari-cell__list' });
-      rows.forEach((r) => {
-        list.appendChild(el('div', { class: 'johari-cell__row' }, [
-          el('span', { text: labelOfLocal(r.dim, DATA) }),
-          el('b', { text: `${r.self} / ${r.friend}` }),
-        ]));
-      });
-      c.appendChild(list);
-      c.appendChild(el('p', {
-        class: 'sandbox__hint',
-        style: { marginTop: '8px' },
-        text: '格式为：TA自己的分 / 你猜的分',
-      }));
-    }
-    return c;
-  };
-
-  grid.appendChild(cell('open', '公开区', '你们看法一致的地方', res.open, '01'));
-  grid.appendChild(cell('blind', '盲区', '你一眼看见、TA自己没注意到的', res.blind, '02'));
-  grid.appendChild(cell('facade', '隐藏区', 'TA心里很强、藏得滴水不漏的', res.facade, '03'));
-  grid.appendChild(cell('unknown', '未知潜能区', '谁都没触及的留白', res.unknown, '04'));
-  box.appendChild(grid);
+  renderQuadrantGrid(box, res, DATA, {
+    title: '乔哈里窗',
+    hint: Number.isFinite(res.agreement) ? `你眼中的TA vs TA眼中的自己，一致度 ${res.agreement}%` : '',
+    scoreCaption: '格式为：TA自己的分 / 你猜的分',
+  });
 
   box.appendChild(el('p', { class: 'sandbox__lead', text: summaryOf(res, name) }));
 
-  /* 回传码 */
+  /* 回传码：优先写入作答好友自己的称呼，方便发起者拆盲盒时直接认出是谁 */
   const backCode = encodeJohari(
     Object.fromEntries([...res.open, ...res.blind, ...res.facade, ...res.unknown].map((r) => [r.dim, r.friend])),
-    name,
+    guestName || name,
   );
 
   box.appendChild(el('div', { class: 'express-actions' }, [

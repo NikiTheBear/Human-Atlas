@@ -6689,3 +6689,140 @@ html[data-theme='dark'] {
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* ---------- Wave 1 · 乔哈里盲盒回传与多好友聚合 ---------- */
+.johari-box {
+  margin-top: 28px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+
+.johari-inbox__form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.johari-inbox__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.johari-rels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.johari-rel-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.johari-rel-pill.is-on {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+  color: var(--gold);
+  font-weight: 500;
+}
+
+.johari-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+
+.johari-tab,
+.johari-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.johari-tab {
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.johari-tab.is-on,
+.johari-tab-wrap.is-on {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+  color: var(--gold);
+}
+
+.johari-tab-btn {
+  padding: 7px 10px 7px 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.johari-tab-del {
+  padding: 4px 10px 4px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.johari-tab-del:hover {
+  color: var(--vol1);
+}
+
+.johari-div {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-hair);
+}
+
+.johari-div__list {
+  display: grid;
+  gap: 10px;
+}
+
+.johari-div__row {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hair);
+}
+
+.johari-div__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.johari-div__spread {
+  font-size: 11.5px;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.johari-div__detail {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}

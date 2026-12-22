@@ -33,6 +33,7 @@ function emptyState() {
     maskIndex: null,
     topValues: [],
     initialSnapshot: {},
+    johariReplies: [],
     flags: {},
     telemetry: {},
   };
@@ -77,8 +78,9 @@ export function load() {
   if (!state.flags || typeof state.flags !== 'object') state.flags = {};
 
   state.completedVolumes = state.completedVolumes.filter((v) => ALL_VOLUMES.includes(v));
-  // 初印象快照：结构纠偏
+  // 初印象快照与乔哈里好友回传：结构纠偏
   if (!state.initialSnapshot || typeof state.initialSnapshot !== 'object') state.initialSnapshot = {};
+  if (!Array.isArray(state.johariReplies)) state.johariReplies = [];
   return state;
 }
 
@@ -477,6 +479,11 @@ export function mergeImportedState(currentState, importedState) {
   merged.inProgress = { ...(incoming.inProgress || {}), ...(base.inProgress || {}) };
   merged.telemetry = { ...(incoming.telemetry || {}), ...(base.telemetry || {}) };
   merged.initialSnapshot = { ...(incoming.initialSnapshot || {}), ...(base.initialSnapshot || {}) };
+  const replyMap = new Map();
+  for (const r of [...(incoming.johariReplies || []), ...(base.johariReplies || [])]) {
+    if (r && r.code) replyMap.set(r.code, r);
+  }
+  merged.johariReplies = Array.from(replyMap.values());
   merged.computedScores = { ...(incoming.computedScores || {}), ...(base.computedScores || {}) };
   merged.zScores = { ...(incoming.zScores || {}), ...(base.zScores || {}) };
   merged.nickname = base.nickname || incoming.nickname || '';

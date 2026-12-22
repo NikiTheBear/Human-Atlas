@@ -261,11 +261,11 @@ export function decodeJohari(code) {
    ------------------------------------------------------------ */
 
 /**
- * @param {Object} selfScores  本人 12 维真实分
- * @param {Array}  guesses     好友作答：[{ dim, pick(0–3) }]
- * @returns {{ quadrants, open, blind, facade, unknown, agreement }}
+ * @param {Object} selfScores    本人 12 维真实分
+ * @param {Object} friendScores  好友评估的 12 维 0–100 分数映射（来自 HA4J- 回传码）
+ * @returns {{ open, blind, facade, unknown, agreement }}
  */
-export function johariResult(selfScores, guesses) {
+export function johariFromScores(selfScores, friendScores) {
   const open = [];
   const blind = [];
   const facade = [];
@@ -276,16 +276,12 @@ export function johariResult(selfScores, guesses) {
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 50;
   })();
 
-  const guessMap = new Map();
-  for (const g of guesses || []) guessMap.set(g.dim, g.pick);
-
   for (const d of JOHARI_DIMS) {
     const sv = selfScores?.[d];
-    const pick = guessMap.get(d);
-    if (!Number.isFinite(sv) || pick === undefined) continue;
+    const gvRaw = friendScores?.[d];
+    if (!Number.isFinite(sv) || !Number.isFinite(gvRaw)) continue;
 
-    /* 把 4 档折算成 0–100 的估计分 */
-    const gv = clamp((Number(pick) / 3) * 100, 0, 100);
+    const gv = clamp(Number(gvRaw), 0, 100);
     const selfHigh = sv >= selfMean;
     const friendHigh = gv >= 50;
 
@@ -304,6 +300,88 @@ export function johariResult(selfScores, guesses) {
     : null;
 
   return { open, blind, facade, unknown, agreement };
+}
+
+/**
+ * @param {Object} selfScores  本人 12 维真实分
+ * @param {Array}  guesses     好友作答：[{ dim, pick(0–3) }]
+ * @returns {{ open, blind, facade, unknown, agreement }}
+ */
+export function johariResult(selfScores, guesses) {
+  const friendScores = {};
+  for (const g of guesses || []) {
+    if (g && g.dim && g.pick !== undefined && g.pick !== null) {
+      friendScores[g.dim] = clamp((Number(g.pick) / 3) * 100, 0, 100);
+    }
+  }
+  return johariFromScores(selfScores, friendScores);
+}
+
+/**
+ * 多好友回传聚合：
+ *   · 单人四象限明细（items）
+ *   · 多视角共识乔哈里窗（consensus：各维取好友均值后重划四象限）
+ *   · 情境面具分歧榜（divergences：≥2 位好友评价反差最大的维度，揭示不同关系里的面具切换）
+ *
+ * @param {Object} selfScores
+ * @param {Array<{ id?: string, name?: string, relation?: string, scores: Object }>} replies
+ */
+export function aggregateJohariReplies(selfScores, replies = []) {
+  const valid = (replies || []).filter((r) => r && r.scores && typeof r.scores === 'object');
+  const items = valid.map((r, idx) => ({
+    id: r.id || `r_${idx}`,
+    name: r.name || `好友 ${idx + 1}`,
+    relation: r.relation || '朋友',
+    code: r.code || '',
+    addedAt: r.addedAt || 0,
+    scores: r.scores,
+    result: johariFromScores(selfScores, r.scores),
+  }));
+
+  const consensusScores = {};
+  const divergences = [];
+
+  for (const d of JOHARI_DIMS) {
+    const ratings = items
+      .filter((it) => Number.isFinite(it.scores?.[d]))
+      .map((it) => ({
+        name: it.name,
+        relation: it.relation,
+        score: round(clamp(it.scores[d], 0, 100), 0),
+      }));
+    if (!ratings.length) continue;
+
+    const avg = ratings.reduce((s, x) => s + x.score, 0) / ratings.length;
+    consensusScores[d] = round(avg, 1);
+
+    if (ratings.length >= 2) {
+      const sorted = [...ratings].sort((a, b) => a.score - b.score);
+      const lo = sorted[0];
+      const hi = sorted[sorted.length - 1];
+      const spread = hi.score - lo.score;
+      divergences.push({
+        dim: d,
+        self: Number.isFinite(selfScores?.[d]) ? round(selfScores[d], 0) : null,
+        avg: round(avg, 0),
+        min: lo.score,
+        max: hi.score,
+        spread,
+        minBy: lo,
+        maxBy: hi,
+        ratings,
+      });
+    }
+  }
+
+  divergences.sort((a, b) => b.spread - a.spread);
+
+  return {
+    count: items.length,
+    items,
+    consensus: items.length ? johariFromScores(selfScores, consensusScores) : null,
+    consensusScores,
+    divergences,
+  };
 }
 
 /** 按维度名取中文，供 UI 用 */
