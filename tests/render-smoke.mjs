@@ -504,7 +504,7 @@ async function runChecks(browser, base) {
   }`);
 
   check('导入后不再显示空态卡', report.hasEmptyCard === false);
-  check('导入后有 9 个报告板块', report.rsec === 9, `rsec=${report.rsec}`);
+  check('导入后有 10 个报告板块（含面具解剖室）', report.rsec === 10, `rsec=${report.rsec}`);
   check('导入后至少 3 张图表', (report.charts || 0) >= 3, `charts=${report.charts}`);
 
   /* 这一条是 content-visibility 事故的直接防线：
@@ -877,6 +877,84 @@ async function runChecks(browser, base) {
       && extraPosters.jType === 'image/png' && extraPosters.jSize > 10000
       && extraPosters.sqType === 'image/png' && extraPosters.sqSize > 10000,
     JSON.stringify(extraPosters));
+
+  /* ============ 4.4 Wave 2 (P1) 真浏览器冒烟断言 ============ */
+  // 1) 导览页与大厅情境导诊台
+  await open('#/guide');
+  const guideSc = await evalJson(`(() => {
+    const pills = [...document.querySelectorAll('#guide-scenario-desk .scenario-pill')];
+    if (pills.length) pills[0].click();
+    return { count: pills.length };
+  })()`);
+  await sleep(180);
+  const hubSc = await evalJson(`(() => ({
+    hash: location.hash,
+    hasActive: !!document.querySelector('#hub-scenario-desk .scenario-active'),
+    hits: document.querySelectorAll('.vol-card.is-scenario-hit').length,
+  }))()`);
+  check('情境导诊台支持从导览页选中并在大厅置顶路线与高亮卷卡',
+    guideSc.count === 6 && hubSc.hasActive,
+    JSON.stringify({ guideSc, hubSc }));
+
+  // 2) 答题舱题号胶囊导航
+  await open('#/quiz/vol1');
+  const jumpCheck = await evalJson(`(() => {
+    const tgl = document.querySelector('.quiz-jump__toggle');
+    if (!tgl) return { ok: false };
+    tgl.click();
+    const pills = document.querySelectorAll('.quiz-jump__grid .quiz-pill');
+    const before = document.querySelector('.quiz__count')?.textContent || '';
+    if (pills[2]) pills[2].click();
+    const after = document.querySelector('.quiz__count')?.textContent || '';
+    return { ok: true, pillCount: pills.length, before, after };
+  })()`);
+  check('答题舱题号胶囊导航可展开并跳转题目',
+    jumpCheck.ok && jumpCheck.pillCount >= 16 && jumpCheck.after.includes('03'),
+    JSON.stringify(jumpCheck));
+
+  // 3) 关系实验室导航 + 全息报告第二辑图谱 + 动态章节编号 + 面具解剖室 + BYOK 主题模板 + 单卷下一站
+  await evalJson(`(() => {
+    localStorage.setItem('human-atlas::state::v4', JSON.stringify(window.HumanAtlas.App.state));
+  })()`);
+  await open(`#/report`);
+  await evalJson(`(() => {
+    const st = window.HumanAtlas.App.state;
+    const raw = ${JSON.stringify(CODE8)};
+    if (window.HumanAtlas.importSoulCode) window.HumanAtlas.importSoulCode(raw);
+  })()`);
+  await sleep(150);
+  await open('#/report');
+  const w2Report = await evalJson(`(() => {
+    const navText = [...document.querySelectorAll('.nav a, nav a')].map((a) => a.textContent.trim()).join('|');
+    const nos = [...document.querySelectorAll('.rsec__no')].map((n) => n.textContent.trim());
+    const uniqNos = new Set(nos).size === nos.length;
+    const hasMaskAnatomy = !!document.querySelector('#r-mask-lab');
+    const tplCount = document.querySelectorAll('#byok-panel .byok-tpl').length;
+    const testBtn = [...document.querySelectorAll('#byok-panel button')].some((b) => b.textContent.includes('测试连通性'));
+    const hasSeriesTabs = document.body.innerText.includes('第一辑 · 本源图谱') && document.body.innerText.includes('第二辑 · 破圈深水');
+    return { navText, nos, uniqNos, hasMaskAnatomy, tplCount, testBtn, hasSeriesTabs };
+  })()`);
+  check('关系实验室顶栏、双 Tab 图谱、动态章节无重号、面具解剖室与 BYOK 升级正常渲染',
+    w2Report.navText.includes('关系实验室')
+      && w2Report.uniqNos
+      && w2Report.hasMaskAnatomy
+      && w2Report.hasSeriesTabs
+      && w2Report.tplCount === 4
+      && w2Report.testBtn,
+    JSON.stringify(w2Report));
+
+  // 4) 单卷报告底部下一站推荐卡片
+  await open('#/report/vol1');
+  const nextStation = await evalJson(`(() => ({
+    exists: !!document.querySelector('#vol-next-station'),
+    text: document.querySelector('#vol-next-station')?.innerText || '',
+  }))()`);
+  check('单卷报告底部渲染下一站解锁推荐卡片',
+    nextStation.exists && nextStation.text.includes('Vol.'),
+    JSON.stringify(nextStation));
+
+  // 5) 清理导诊偏好以免污染后续检查
+  await evalJson(`localStorage.removeItem('human-atlas::activeScenario')`);
 
   /* ============ 4.5 页面无未捕获异常 ============ */
   const errs = (browser.cdp.events || [])

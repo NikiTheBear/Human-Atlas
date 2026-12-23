@@ -11,6 +11,7 @@ import { encodeSoulCode, decodeSoulCode, mergeImportedState, SCHEMA_VERSION } fr
 import {
   EXPRESS_BUCKET, buildExpressVolume, seedFromVolumes, commitExpress, resetExpress,
   previewResetExpress, recommendNextVolumes, expressProgress,
+  SCENARIO_PATHS, getScenarioPath, scenarioProgress,
 } from '../src/core/express.js';
 import {
   buildHolographicReport, matchArchetype, matchCrossRules, mirrorFor,
@@ -26,7 +27,12 @@ import {
   johariFromScores, aggregateJohariReplies,
 } from '../src/core/johari.js';
 import { assignRoles, affinityMatrix, coverage, squadCharter, roleMeta } from '../src/core/squad.js';
-import { SCALE_GUARD, buildComparePrompt, buildSquadPrompt } from '../src/core/dossierCore.js';
+import {
+  SCALE_GUARD, WRITING_LORE_COMPACT, BYOK_FOCUS_TEMPLATES, BYOK_PRESETS,
+  buildComparePrompt, buildSquadPrompt, parseMarkdownBlocks, parseInlineMarkdown,
+  extractTelemetryScatter, extractMirrorPairs,
+} from '../src/core/dossierCore.js';
+import { qrMatrix } from '../src/viz/qrSvg.js';
 import { ADAPTER_INTERFACE, LocalOnlyAdapter } from '../src/core/cloudAdapter.js';
 import { ALIGNMENTS, alignmentFrom } from '../src/viz/alignmentSvg.js';
 import {
@@ -1155,6 +1161,56 @@ function tc7() {
   // cloudAdapter 未来后端演进骨架完整保留
   check('cloudAdapter 保留全部 4 项接口骨架',
     ADAPTER_INTERFACE.length === 4 && ADAPTER_INTERFACE.every((m) => typeof LocalOnlyAdapter[m] === 'function'));
+
+  // Wave 2 (P1) 单元测试
+  check('WRITING_LORE_COMPACT 与 BYOK 模板/预设齐全',
+    WRITING_LORE_COMPACT.includes('写作纪律')
+      && BYOK_FOCUS_TEMPLATES.length === 4
+      && BYOK_PRESETS.length >= 5);
+
+  const mdBlocks = parseMarkdownBlocks('# 标题\n\n> 引用\n\n- **粗体** 与 `code`\n\n1. 第一项\n\n---\n\n<script>alert(1)</script>');
+  check('安全 Markdown 解析覆盖标题/引用/列表/分割线并保留原始文本供 textContent 转义',
+    mdBlocks.some((b) => b.type === 'heading' && b.level === 1)
+      && mdBlocks.some((b) => b.type === 'blockquote')
+      && mdBlocks.some((b) => b.type === 'ul')
+      && mdBlocks.some((b) => b.type === 'ol')
+      && mdBlocks.some((b) => b.type === 'hr')
+      && mdBlocks.some((b) => b.type === 'p' && b.text === '<script>alert(1)</script>'));
+  const inl = parseInlineMarkdown('普通 **重点** `x=1`');
+  check('行内 Markdown 正确拆分 strong 与 code',
+    inl.some((t) => t.type === 'strong' && t.value === '重点')
+      && inl.some((t) => t.type === 'code' && t.value === 'x=1'));
+
+  check('SCENARIO_PATHS 恰好 6 条且所有卷 ID 合法',
+    SCENARIO_PATHS.length === 6
+      && SCENARIO_PATHS.every((sc) => sc.volumes.every((vid) => Boolean(VOLUMES[vid])))
+      && Boolean(getScenarioPath('intimacy')));
+  const scProg = scenarioProgress({ completedVolumes: ['vol7'], answersByVolume: {} }, 'intimacy', DATA);
+  check('scenarioProgress 正确计算已完成数与下一卷（vol13）',
+    scProg.doneCount === 1 && scProg.nextVol?.volume_id === 'vol13');
+
+  const qm = qrMatrix('https://example.com/#/compare?with=HA4-TEST123456');
+  check('纯前端零依赖 qrMatrix 生成合法正方形矩阵',
+    Boolean(qm && qm.size >= 21 && qm.modules.length === qm.size));
+
+  const scData = extractTelemetryScatter({
+    answersByVolume: {
+      vol1: {
+        v1_q01: { value: 'A', ms: 4200, changes: 1 },
+        v1_q02: { value: 'B', ms: 2100, changes: 0 },
+        v1_q03: { value: 'A', ms: 6800, changes: 2 },
+      },
+    },
+    telemetry: {
+      v1_q01: { ms: 4200, changes: 1 },
+      v1_q02: { ms: 2100, changes: 0 },
+      v1_q03: { ms: 6800, changes: 2 },
+    },
+  }, VOLUMES);
+  check('extractTelemetryScatter 产出有效散点与阅读基线',
+    scData.totalValid === 3 && scData.baselineMsPerChar > 0 && scData.points.length === 3);
+  check('extractMirrorPairs 在空状态返回数组不抛错',
+    Array.isArray(extractMirrorPairs({}, VOLUMES)));
 }
 
 /* ------------------------------------------------------------
