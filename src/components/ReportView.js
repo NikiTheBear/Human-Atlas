@@ -28,8 +28,9 @@ import {
 } from './Exporter.js';
 import {
   exportJSON, encodeSoulCode, initialSnapshotOf, retakeVolume, hasInitialSnapshot, importJSON,
-  mergeImportedState,
+  mergeImportedState, loadActiveScenario,
 } from '../core/storage.js';
+import { scenarioProgress } from '../core/express.js';
 import {
   extractBehavioralEvidence, buildStructuredPrompt, BYOK_PRESETS,
   BYOK_FOCUS_TEMPLATES, WRITING_LORE_COMPACT, SCALE_GUARD,
@@ -2954,6 +2955,48 @@ function renderVolumeReport(root, ctx, volId) {
   });
   qsec.appendChild(qbox);
   wrap.appendChild(qsec);
+
+  /* ---------- 下一站推荐卡片（衔接情境导诊路线与五阶解锁门槛） ---------- */
+  const allIds = Object.keys(DATA.volumes || {}).sort((a, b) => (DATA.volumes[a].index || 0) - (DATA.volumes[b].index || 0));
+  const doneVolSet = new Set((state.completedVolumes || []).filter((v) => DATA.volumes[v]));
+  const doneTotal = doneVolSet.size;
+  const milestones = [
+    { need: 1, name: '单维透视' },
+    { need: 3, name: '跨卷读心' },
+    { need: 5, name: '面具显影' },
+    { need: 8, name: '宇宙大成' },
+    { need: allIds.length, name: '破圈全启' },
+  ];
+  const nextMilestone = milestones.find((m) => m.need > doneTotal) || null;
+  const activeScId = loadActiveScenario();
+  const scProg = activeScId ? scenarioProgress(state, activeScId, DATA) : null;
+  const recNextId = (scProg?.nextVol?.volume_id && scProg.nextVol.volume_id !== volId)
+    ? scProg.nextVol.volume_id
+    : allIds.find((id) => !doneVolSet.has(id) && id !== volId) || '';
+  const recNextVol = recNextId ? DATA.volumes[recNextId] : null;
+  if (recNextVol || nextMilestone) {
+    const nextCard = el('section', { class: 'next-station', id: 'vol-next-station' });
+    const desc = nextMilestone
+      ? `已完成 ${doneTotal}/${allIds.length} 卷 · 距离下一阶「${nextMilestone.name}」还差 ${nextMilestone.need - doneTotal} 卷`
+      : `已完成全部 ${allIds.length} 卷，可前往全息报告精读终极典藏版`;
+    nextCard.appendChild(el('div', { class: 'next-station__body' }, [
+      el('span', { class: 'eyebrow', text: scProg?.nextVol?.volume_id === recNextId ? `情境路线 · ${scProg.short}` : '下一站推荐' }),
+      el('h3', {
+        text: recNextVol
+          ? `Vol.${recNextVol.index}《${recNextVol.title}》 · ${recNextVol.subtitle || ''}`
+          : '全卷档案已归档',
+      }),
+      el('p', { text: desc }),
+    ]));
+    if (recNextVol) {
+      nextCard.appendChild(el('a', {
+        class: 'btn btn--solid btn--sm',
+        href: `#/vol/${recNextVol.volume_id}`,
+        text: `启封下一卷（约 ${recNextVol.estimated_minutes || 5} 分钟） →`,
+      }));
+    }
+    wrap.appendChild(nextCard);
+  }
 
   /* ---------- 操作 ---------- */
   wrap.appendChild(el('div', { class: 'report-actions' }, [

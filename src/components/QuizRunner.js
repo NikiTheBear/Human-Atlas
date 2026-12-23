@@ -224,7 +224,14 @@ function renderStealthScale(q, value, onPick) {
 
 function renderImpulse(q, value, onPick) {
   let locked = value !== undefined && value !== null;
-  const holder = el('div', { class: `impulse-halo${locked ? ' is-locked' : ' is-live'}` });
+  const textLen = `${q.context || ''}${q.prompt || ''}`.length;
+  // 非阻塞阅读缓冲：按题面字数留出阅读窗口后再启动 3 秒直觉倒计时（慢读者不被误伤，也允许随时直觉点击）
+  const readBufferMs = locked ? 0 : clamp(Math.round(textLen * 70), 0, 3500);
+  let buffering = readBufferMs >= 900;
+
+  const holder = el('div', {
+    class: `impulse-halo${locked ? ' is-locked' : buffering ? ' is-reading' : ' is-live'}`,
+  });
 
   const meter = el('div', { class: 'impulse-meter' }, [el('i')]);
   holder.appendChild(meter);
@@ -232,7 +239,9 @@ function renderImpulse(q, value, onPick) {
   const hintText = el('span', {
     text: locked
       ? '已捕捉第一直觉（直觉题为防反复润色已锁定）'
-      : '这是发生在头三秒的事，不是深思熟虑后的结论',
+      : buffering
+        ? `先安心读完题干（约 ${(readBufferMs / 1000).toFixed(1)} 秒后开启 3 秒直觉捕捉，也可随时直接选）`
+        : '这是发生在头三秒的事，不是深思熟虑后的结论',
   });
   const hint = el('div', { class: 'q-hint' }, [
     el('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' }),
@@ -242,10 +251,16 @@ function renderImpulse(q, value, onPick) {
 
   let fc = null;
   let unlockBtn = null;
+  let bufferTimer = 0;
+  let timer = 0;
 
   const syncLock = (pickedVal) => {
     holder.classList.toggle('is-locked', locked);
-    if (locked) holder.classList.remove('is-live');
+    if (locked) {
+      buffering = false;
+      clearTimeout(bufferTimer);
+      holder.classList.remove('is-live', 'is-reading');
+    }
     hintText.textContent = locked
       ? '已捕捉第一直觉（直觉题为防反复润色已锁定）'
       : '已临时解锁：请重选你的真实第一反应（本次修改将记入摇摆校准）';
@@ -281,15 +296,33 @@ function renderImpulse(q, value, onPick) {
   });
   holder.appendChild(el('div', { class: 'impulse-foot' }, [unlockBtn]));
 
-  syncLock(value);
+  if (locked) {
+    syncLock(value);
+  } else {
+    unlockBtn.style.display = 'none';
+    if (buffering) {
+      bufferTimer = setTimeout(() => {
+        if (locked) return;
+        buffering = false;
+        holder.classList.remove('is-reading');
+        holder.classList.add('is-live');
+        hintText.textContent = '这是发生在头三秒的事，不是深思熟虑后的结论';
+        timer = setTimeout(() => holder.classList.remove('is-live'), 5400);
+      }, readBufferMs);
+    } else {
+      timer = setTimeout(() => holder.classList.remove('is-live'), 5400);
+    }
+  }
 
-  const timer = setTimeout(() => holder.classList.remove('is-live'), 5400);
   holder.isLocked = () => locked;
   holder.lockWith = (pickedVal) => {
     locked = true;
     syncLock(pickedVal);
   };
-  holder.dispose = () => clearTimeout(timer);
+  holder.dispose = () => {
+    clearTimeout(bufferTimer);
+    clearTimeout(timer);
+  };
   return holder;
 }
 
@@ -615,6 +648,26 @@ export function renderQuiz(root, ctx) {
 
   const track = el('div', { class: 'track' }, [el('i')]);
   bar.appendChild(track);
+
+  // 可折叠题号胶囊导航（长程作答快速回看 / 补答遗漏题）
+  const navWrap = el('div', { class: 'quiz-jump' });
+  let navOpen = false;
+  const navToggle = el('button', {
+    type: 'button',
+    class: 'quiz-jump__toggle',
+    'aria-expanded': 'false',
+    text: '题号导航 ▾',
+    onclick: () => {
+      navOpen = !navOpen;
+      navToggle.setAttribute('aria-expanded', String(navOpen));
+      navToggle.textContent = navOpen ? '收起题号 ▴' : '题号导航 ▾';
+      navGrid.style.display = navOpen ? 'flex' : 'none';
+    },
+  });
+  const navGrid = el('div', { class: 'quiz-jump__grid', style: { display: 'none' } });
+  navWrap.appendChild(navToggle);
+  navWrap.appendChild(navGrid);
+  bar.appendChild(navWrap);
   quiz.appendChild(bar);
 
   /* ---------- 题面容器 ---------- */
@@ -712,14 +765,68 @@ export function renderQuiz(root, ctx) {
     persist();
   }
 
+  function isQuestionComplete(item, rec) {
+    if (!rec || rec.draft || rec.value === undefined || rec.value === null) return false;
+    if (item.type === 'pyramid_top3') return Array.isArray(rec.value) && rec.value.length >= 3;
+    if (item.type === 'budget_100') {
+      return typeof rec.value === 'object'
+        && Object.values(rec.value).reduce((x, y) => x + Number(y || 0), 0) === 100;
+    }
+    return true;
+  }
+
+  function refreshJumpNav() {
+    const a = answers();
+    navGrid.innerHTML = '';
+    qs.forEach((item, idx) => {
+      const rec = a[item.id];
+      const done = isQuestionComplete(item, rec);
+      const isDraft = Boolean(rec && rec.draft);
+      const cls = ['quiz-pill'];
+      if (idx === current) cls.push('is-cur');
+      else if (done) cls.push('is-done');
+      else if (isDraft) cls.push('is-draft');
+      navGrid.appendChild(el('button', {
+        type: 'button',
+        class: cls.join(' '),
+        text: String(idx + 1).padStart(2, '0'),
+        title: `${TYPE_LABEL[item.type] || item.type}${done ? ' · 已答' : isDraft ? ' · 草稿' : ' · 未答'}`,
+        onclick: () => {
+          if (idx === current) return;
+          cancelAdvance();
+          current = idx;
+          changesInQuestion = 0;
+          state.inProgress[volId] = { currentIdx: current, updatedAt: Date.now() };
+          persist();
+          renderQuestion();
+        },
+      }));
+    });
+  }
+
+  function syncNextState() {
+    const q = qs[current];
+    const ok = isQuestionComplete(q, answers()[q.id]);
+    nextBtn.classList.toggle('is-incomplete', !ok);
+    if (q.type === 'budget_100' && !ok) {
+      const rec = answers()[q.id];
+      const sum = rec?.value && typeof rec.value === 'object'
+        ? Object.values(rec.value).reduce((x, y) => x + Number(y || 0), 0)
+        : 0;
+      nextBtn.textContent = sum > 100
+        ? `超出 ${sum - 100} 点`
+        : `还差 ${100 - sum} 点`;
+    } else {
+      nextBtn.textContent = current === qs.length - 1 ? '完成本卷 →' : '下一题 →';
+    }
+  }
+
   function commit({ advance }) {
     const q = qs[current];
     const a = answers();
     const rec = a[q.id];
 
-    const hasValue = rec && !rec.draft && rec.value !== undefined
-      && !(q.type === 'pyramid_top3' && (!Array.isArray(rec.value) || rec.value.length < 3))
-      && !(q.type === 'budget_100' && (!rec.value || Object.values(rec.value).reduce((x, y) => x + Number(y || 0), 0) !== 100));
+    const hasValue = isQuestionComplete(q, rec);
 
     if (advance && !hasValue) {
       if (q.type === 'budget_100') toast('把所有 100 点都用完再继续');
@@ -815,7 +922,8 @@ export function renderQuiz(root, ctx) {
     track.firstElementChild.style.width = `${((current + 1) / qs.length) * 100}%`;
 
     backBtn.disabled = current === 0;
-    nextBtn.textContent = current === qs.length - 1 ? '完成本卷 →' : '下一题 →';
+    syncNextState();
+    refreshJumpNav();
 
     cardHolder.innerHTML = '';
 
@@ -887,6 +995,8 @@ export function renderQuiz(root, ctx) {
         scaleWidget.setScale(value);
       }
 
+      syncNextState();
+      refreshJumpNav();
       // 240ms 柔和高亮后自动切题（可在底部开关关闭）
       if (autoAdvance) scheduleAdvance();
     };
@@ -917,10 +1027,14 @@ export function renderQuiz(root, ctx) {
           a2[q.id] = { value: { ...map }, draft: true, ms: focus.net(), changes: changesInQuestion };
           persist();
         }
+        syncNextState();
+        refreshJumpNav();
       }));
     } else if (q.type === 'pyramid_top3') {
       card.appendChild(renderPyramid(q, savedValue, (arr) => {
         setValue(q, arr);
+        syncNextState();
+        refreshJumpNav();
       }));
     }
 
