@@ -32,7 +32,10 @@ import {
 } from '../core/storage.js';
 import {
   extractBehavioralEvidence, buildStructuredPrompt, BYOK_PRESETS,
+  BYOK_FOCUS_TEMPLATES, WRITING_LORE_COMPACT, SCALE_GUARD,
   loadByokConfig, saveByokConfig, clearByokKey, streamOpenAICompatible,
+  testOpenAIConnection, loadByokHistory, saveByokHistory, clearByokHistory,
+  parseInlineMarkdown, parseMarkdownBlocks,
 } from '../core/dossierCore.js';
 import { confirmDialog, openSoulDialog, openImportDialog } from './Dialogs.js';
 
@@ -52,6 +55,9 @@ function themeColors() {
     text: g('--text-primary'),
     sub: g('--text-secondary'),
     faint: g('--text-tertiary'),
+    muted: g('--text-tertiary'),
+    sin: g('--vol1'),
+    virtue: g('--vol2'),
     border: g('--border'),
     gold: g('--gold'),
     card: g('--bg-card'),
@@ -1758,12 +1764,63 @@ export function renderReport(root, ctx) {
    浏览器直连 AI 深谈（BYOK / Ollama）
    ------------------------------------------------------------ */
 
+function renderInlineMd(container, text) {
+  parseInlineMarkdown(text).forEach((tok) => {
+    if (tok.type === 'strong') container.appendChild(el('strong', { text: tok.value }));
+    else if (tok.type === 'code') container.appendChild(el('code', { class: 'byok-code', text: tok.value }));
+    else container.appendChild(document.createTextNode(tok.value));
+  });
+}
+
+function renderSafeMarkdown(container, md) {
+  container.innerHTML = '';
+  const blocks = parseMarkdownBlocks(md);
+  if (!blocks.length) {
+    container.appendChild(el('p', { class: 'byok-md__empty', text: '（等待模型输出…）' }));
+    return;
+  }
+  blocks.forEach((b) => {
+    if (b.type === 'heading') {
+      const tag = `h${Math.min(4, Math.max(2, b.level + 1))}`;
+      const h = el(tag, { class: `byok-md__h byok-md__h--${b.level}` });
+      renderInlineMd(h, b.text);
+      container.appendChild(h);
+    } else if (b.type === 'hr') {
+      container.appendChild(el('hr', { class: 'byok-md__hr' }));
+    } else if (b.type === 'blockquote') {
+      const q = el('blockquote', { class: 'byok-md__quote' });
+      renderInlineMd(q, b.text);
+      container.appendChild(q);
+    } else if (b.type === 'ul' || b.type === 'ol') {
+      const lst = el(b.type, { class: 'byok-md__list' });
+      b.items.forEach((it) => {
+        const li = el('li');
+        renderInlineMd(li, it);
+        lst.appendChild(li);
+      });
+      container.appendChild(lst);
+    } else {
+      const p = el('p', { class: 'byok-md__p' });
+      const lines = b.text.split('\n');
+      lines.forEach((ln, idx) => {
+        if (idx > 0) p.appendChild(el('br'));
+        renderInlineMd(p, ln);
+      });
+      container.appendChild(p);
+    }
+  });
+}
+
 function buildByokPanel({
   report, nickname, answersByVolume, telemetry, volumes, mask, topValues,
 }) {
   const cfg = loadByokConfig();
   let controller = null;
-  let generated = '';
+  let sessionId = `byok_${Date.now()}`;
+  let activeTemplate = BYOK_FOCUS_TEMPLATES[0];
+  let turns = [];       // [{ role: 'user'|'assistant', label, content }]
+  let apiMessages = []; // 发送给 OpenAI 兼容端的完整上下文
+  let histories = loadByokHistory();
 
   const panel = el('div', { class: 'byok-panel', id: 'byok-panel' });
   panel.appendChild(el('div', { class: 'byok-panel__head' }, [
@@ -1771,7 +1828,7 @@ function buildByokPanel({
       el('div', { class: 'byok-panel__title', text: '可选 · 浏览器直连 AI 深谈（自带 Key / 本地 Ollama）' }),
       el('p', {
         class: 'byok-panel__note',
-        text: '默认完全零联网；仅在你点击「开始深谈」时，直接向你填写的 OpenAI 兼容接口发送上方的确定性密文。API Key 默认只存在当前标签页内存（sessionStorage），关闭即清。',
+        text: '默认完全零联网；仅在你点击发送时，直接向你填写的 OpenAI 兼容接口发送确定性密文（已内置刻度防误读与写作纪律）。API Key 默认仅存于当前标签页 sessionStorage，会话历史仅保留最近 3 条且绝不含 Key。',
       }),
     ]),
   ]));
@@ -1802,7 +1859,13 @@ function buildByokPanel({
   const focusInput = el('textarea', {
     class: 'byok-textarea',
     rows: 2,
-    placeholder: '（可选）写一个你当下最纠结的现实问题：例如「为什么我总在关系深入前想逃？」',
+    value: activeTemplate.prompt,
+    placeholder: '输入你想深挖的现实问题，或直接点选上方主题模板…',
+  });
+  const followInput = el('textarea', {
+    class: 'byok-textarea',
+    rows: 2,
+    placeholder: '继续追问上一轮分析：例如「如果我在周日晚上遇到这个触发点，第一句话该怎么说？」',
   });
 
   const persist = () => saveByokConfig({
@@ -1814,6 +1877,26 @@ function buildByokPanel({
   [urlInput, modelInput, keyInput, rememberCheck].forEach((inp) => {
     inp.addEventListener('change', persist);
   });
+
+  // 主题分析模板
+  const tplRow = el('div', { class: 'byok-templates' }, [
+    el('span', { class: 'byok-presets__label', text: '深谈主题：' }),
+  ]);
+  const tplButtons = BYOK_FOCUS_TEMPLATES.map((tpl) => {
+    const b = el('button', {
+      type: 'button',
+      class: `btn btn--sm btn--ghost byok-tpl${tpl.id === activeTemplate.id ? ' is-on' : ''}`,
+      text: tpl.label,
+      onclick: () => {
+        activeTemplate = tpl;
+        focusInput.value = tpl.prompt;
+        tplButtons.forEach((x, idx) => x.classList.toggle('is-on', BYOK_FOCUS_TEMPLATES[idx].id === tpl.id));
+      },
+    });
+    tplRow.appendChild(b);
+    return b;
+  });
+  panel.appendChild(tplRow);
 
   // 预设切换
   const presets = el('div', { class: 'byok-presets' }, [
@@ -1861,27 +1944,140 @@ function buildByokPanel({
       el('span', { text: '将 Key 保存在本机 localStorage（仅私人设备建议勾选）' }),
     ]),
     el('label', { class: 'byok-field byok-field--wide' }, [
-      el('span', { text: '附加现实追问（可选）' }),
+      el('span', { text: '首轮深谈切入点（可编辑）' }),
       focusInput,
     ]),
   ]);
   panel.appendChild(form);
 
   const statusLine = el('div', { class: 'byok-status', text: '' });
-  const outputBox = el('pre', { class: 'byok-output', style: { display: 'none' }, text: '' });
+  const threadBox = el('div', { class: 'byok-thread', style: { display: 'none' } });
+  const followBox = el('div', { class: 'byok-follow', style: { display: 'none' } });
+  const historyBox = el('div', { class: 'byok-history' });
+
+  const formatThreadMarkdown = () => turns.map((t) => (
+    t.role === 'user'
+      ? `## 提问${t.label ? ` · ${t.label}` : ''}\n\n${t.content}`
+      : `## AI 深谈回应\n\n${t.content}`
+  )).join('\n\n---\n\n');
+
+  const renderThread = () => {
+    threadBox.innerHTML = '';
+    if (!turns.length) {
+      threadBox.style.display = 'none';
+      followBox.style.display = 'none';
+      return;
+    }
+    threadBox.style.display = 'flex';
+    followBox.style.display = 'flex';
+    turns.forEach((t, idx) => {
+      const bubble = el('article', { class: `byok-turn byok-turn--${t.role}` });
+      bubble.appendChild(el('div', {
+        class: 'byok-turn__role',
+        text: t.role === 'user'
+          ? (t.label ? `提问 · ${t.label}` : `追问 #${Math.ceil((idx + 1) / 2)}`)
+          : `咨询师回应 · ${modelInput.value.trim() || 'AI'}`,
+      }));
+      const body = el('div', { class: 'byok-md' });
+      renderSafeMarkdown(body, t.content);
+      bubble.appendChild(body);
+      threadBox.appendChild(bubble);
+    });
+  };
+
+  const renderHistory = () => {
+    historyBox.innerHTML = '';
+    if (!histories.length) return;
+    historyBox.appendChild(el('span', { class: 'byok-presets__label', text: '最近深谈：' }));
+    histories.forEach((h) => {
+      historyBox.appendChild(el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost byok-hist-btn',
+        text: `${h.title}（${Math.ceil(h.turns.length / 2)}轮）`,
+        onclick: () => {
+          sessionId = h.id;
+          turns = h.turns.map((x) => ({ ...x }));
+          apiMessages = [
+            { role: 'system', content: `${SYSTEM_PROMPT_TEXT}` },
+            ...turns.map((x) => ({ role: x.role, content: x.content })),
+          ];
+          renderThread();
+          copyReplyBtn.disabled = false;
+          downloadReplyBtn.disabled = false;
+          statusLine.textContent = `已载入历史深谈「${h.title}」（${h.model || '本地缓存'}）`;
+        },
+      }));
+    });
+    historyBox.appendChild(el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      text: '清空历史',
+      onclick: () => {
+        clearByokHistory();
+        histories = [];
+        renderHistory();
+        toast('已清除本地深谈历史');
+      },
+    }));
+  };
+
+  const SYSTEM_PROMPT_TEXT = [
+    '你是一位克制、犀利、基于心理测量数据与作答犹豫证据进行分析的深度咨询师。不要阿谀奉承，不要输出星座鸡汤，严格围绕具体分数、矛盾结构与可验证微行动给出中文回应。',
+    SCALE_GUARD,
+    WRITING_LORE_COMPACT,
+  ].join('\n\n');
+
   const copyReplyBtn = el('button', {
     type: 'button',
     class: 'btn btn--sm btn--ghost',
-    text: '复制深谈结果',
+    text: '复制对话全文',
     disabled: true,
     onclick: async () => {
-      if (!generated) return;
+      const text = formatThreadMarkdown();
+      if (!text) return;
       try {
-        await navigator.clipboard.writeText(generated);
+        await navigator.clipboard.writeText(text);
         toast('已复制深谈全文');
       } catch {
-        downloadText(`human-atlas-ai-reply-${Date.now()}.md`, generated, 'text/markdown;charset=utf-8');
+        downloadText(`human-atlas-ai-reply-${Date.now()}.md`, text, 'text/markdown;charset=utf-8');
         toast('已下载深谈文本');
+      }
+    },
+  });
+  const downloadReplyBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--ghost',
+    text: '下载 .md',
+    disabled: true,
+    onclick: () => {
+      const text = formatThreadMarkdown();
+      if (!text) return;
+      downloadText(`human-atlas-ai-reply-${Date.now()}.md`, text, 'text/markdown;charset=utf-8');
+      toast('已下载深谈 Markdown');
+    },
+  });
+  const testBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--ghost',
+    text: '测试连通性',
+    onclick: async () => {
+      persist();
+      const base = urlInput.value.trim();
+      const mod = modelInput.value.trim();
+      const key = keyInput.value.trim();
+      if (!base || !mod) {
+        statusLine.textContent = '请先填写 API Base URL 与模型名称。';
+        return;
+      }
+      testBtn.disabled = true;
+      statusLine.textContent = `正在探测 ${mod} 连通性…`;
+      try {
+        await testOpenAIConnection({ baseUrl: base, apiKey: key, model: mod });
+        statusLine.textContent = `连通成功：${mod} 已就绪，可开始深谈。`;
+      } catch (err) {
+        statusLine.textContent = `连通失败：${err?.message || String(err)}（注意部分接口限制浏览器 CORS，可改用 Ollama 或复制上方密文）`;
+      } finally {
+        testBtn.disabled = false;
       }
     },
   });
@@ -1894,25 +2090,100 @@ function buildByokPanel({
       if (controller) controller.abort();
     },
   });
+
+  const validateEndpoint = () => {
+    const base = urlInput.value.trim();
+    const mod = modelInput.value.trim();
+    const key = keyInput.value.trim();
+    const isLocal = /localhost|127\.0\.0\.1/.test(base);
+    if (!base || !mod) {
+      statusLine.textContent = '请先填写 API Base URL 与模型名称。';
+      return null;
+    }
+    if (!isLocal && !key) {
+      statusLine.textContent = '远程接口需要填写 API Key（若使用本地 Ollama 请点击上方「Ollama 本地」预设）。';
+      return null;
+    }
+    return { base, mod, key };
+  };
+
+  const runTurn = async ({ userLabel, userDisplay, userPrompt, isNew }) => {
+    persist();
+    const ep = validateEndpoint();
+    if (!ep) return;
+    if (isNew) {
+      sessionId = `byok_${Date.now()}`;
+      turns = [];
+      apiMessages = [{ role: 'system', content: SYSTEM_PROMPT_TEXT }];
+    }
+    turns.push({ role: 'user', label: userLabel, content: userDisplay });
+    const assistantTurn = { role: 'assistant', label: '', content: '' };
+    turns.push(assistantTurn);
+    apiMessages.push({ role: 'user', content: userPrompt });
+    renderThread();
+
+    const assistantBody = threadBox.lastElementChild?.querySelector('.byok-md');
+    controller = new AbortController();
+    runBtn.disabled = true;
+    followBtn.disabled = true;
+    stopBtn.disabled = false;
+    copyReplyBtn.disabled = true;
+    downloadReplyBtn.disabled = true;
+    statusLine.textContent = `正在直连 ${ep.mod}，流式解析中…`;
+
+    try {
+      const full = await streamOpenAICompatible({
+        baseUrl: ep.base,
+        apiKey: ep.key,
+        model: ep.mod,
+        signal: controller.signal,
+        messages: apiMessages,
+        onToken: (_, acc) => {
+          assistantTurn.content = acc;
+          if (assistantBody) renderSafeMarkdown(assistantBody, acc);
+        },
+      });
+      assistantTurn.content = full;
+      if (assistantBody) renderSafeMarkdown(assistantBody, full);
+      apiMessages.push({ role: 'assistant', content: full });
+      histories = saveByokHistory({
+        id: sessionId,
+        title: `${activeTemplate.label}`,
+        model: ep.mod,
+        updatedAt: Date.now(),
+        turns,
+      });
+      renderHistory();
+      statusLine.textContent = `已完成（本轮 ${full.length} 字 · 共 ${Math.ceil(turns.length / 2)} 轮）· 仅保存在本机`;
+      copyReplyBtn.disabled = !full;
+      downloadReplyBtn.disabled = !full;
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        if (assistantTurn.content) apiMessages.push({ role: 'assistant', content: assistantTurn.content });
+        statusLine.textContent = `已手动停止（已生成 ${assistantTurn.content.length} 字）`;
+        copyReplyBtn.disabled = !assistantTurn.content;
+        downloadReplyBtn.disabled = !assistantTurn.content;
+      } else {
+        apiMessages.pop();
+        turns.pop();
+        turns.pop();
+        renderThread();
+        const msg = err?.message || String(err);
+        statusLine.textContent = `请求失败：${msg}（注意部分服务商限制浏览器直连跨域 CORS，可改用本地 Ollama 或一键复制上方密文粘贴到网页对话）`;
+      }
+    } finally {
+      controller = null;
+      runBtn.disabled = false;
+      followBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
+  };
+
   const runBtn = el('button', {
     type: 'button',
     class: 'btn btn--sm btn--gold',
     text: '开始流式深谈',
-    onclick: async () => {
-      persist();
-      const base = urlInput.value.trim();
-      const mod = modelInput.value.trim();
-      const key = keyInput.value.trim();
-      const isLocal = /localhost|127\.0\.0\.1/.test(base);
-      if (!base || !mod) {
-        statusLine.textContent = '请先填写 API Base URL 与模型名称。';
-        return;
-      }
-      if (!isLocal && !key) {
-        statusLine.textContent = '远程接口需要填写 API Key（若使用本地 Ollama 请点击上方「Ollama 本地」预设）。';
-        return;
-      }
-
+    onclick: () => {
       const prompt = buildStructuredPrompt(report, {
         nickname,
         answersByVolume,
@@ -1922,57 +2193,52 @@ function buildByokPanel({
         topValues,
         focusQuestion: focusInput.value,
       });
-
-      controller = new AbortController();
-      generated = '';
-      outputBox.style.display = 'block';
-      outputBox.textContent = '';
-      runBtn.disabled = true;
-      stopBtn.disabled = false;
-      copyReplyBtn.disabled = true;
-      statusLine.textContent = `正在直连 ${mod}，流式解析中…`;
-
-      try {
-        generated = await streamOpenAICompatible({
-          baseUrl: base,
-          apiKey: key,
-          model: mod,
-          signal: controller.signal,
-          messages: [
-            {
-              role: 'system',
-              content: '你是一位克制、犀利、基于心理测量数据与作答犹豫证据进行分析的深度咨询师。不要阿谀奉承，不要输出星座鸡汤，严格围绕具体分数、矛结构与可验证微行动给出中文回应。',
-            },
-            { role: 'user', content: prompt },
-          ],
-          onToken: (_, full) => {
-            generated = full;
-            outputBox.textContent = full;
-          },
-        });
-        statusLine.textContent = `已完成（${generated.length} 字）· 所有内容仅保留在当前页面`;
-        copyReplyBtn.disabled = !generated;
-      } catch (err) {
-        if (err?.name === 'AbortError') {
-          statusLine.textContent = `已手动停止（已生成 ${generated.length} 字）`;
-          copyReplyBtn.disabled = !generated;
-        } else {
-          const msg = err?.message || String(err);
-          statusLine.textContent = `请求失败：${msg}（注意部分服务商限制浏览器直连跨域 CORS，可改用本地 Ollama 或一键复制上方密文粘贴到网页对话）`;
-        }
-      } finally {
-        controller = null;
-        runBtn.disabled = false;
-        stopBtn.disabled = true;
-      }
+      runTurn({
+        userLabel: activeTemplate.label,
+        userDisplay: focusInput.value.trim() || activeTemplate.prompt,
+        userPrompt: prompt,
+        isNew: true,
+      });
     },
   });
 
+  const followBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--solid',
+    text: '继续追问',
+    onclick: () => {
+      const q = followInput.value.trim();
+      if (!q) { toast('先写下你想追问的问题'); return; }
+      followInput.value = '';
+      runTurn({ userLabel: '', userDisplay: q, userPrompt: q, isNew: false });
+    },
+  });
+
+  const resetConvBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--ghost',
+    text: '开启新对话',
+    onclick: () => {
+      turns = [];
+      apiMessages = [];
+      renderThread();
+      copyReplyBtn.disabled = true;
+      downloadReplyBtn.disabled = true;
+      statusLine.textContent = '已开启新对话，可重选主题模板发起深谈。';
+    },
+  });
+
+  followBox.appendChild(followInput);
+  followBox.appendChild(el('div', { class: 'byok-actions' }, [followBtn, resetConvBtn]));
+
   panel.appendChild(el('div', { class: 'byok-actions' }, [
-    runBtn, stopBtn, copyReplyBtn,
+    runBtn, testBtn, stopBtn, copyReplyBtn, downloadReplyBtn,
   ]));
+  panel.appendChild(historyBox);
   panel.appendChild(statusLine);
-  panel.appendChild(outputBox);
+  panel.appendChild(threadBox);
+  panel.appendChild(followBox);
+  renderHistory();
 
   return panel;
 }

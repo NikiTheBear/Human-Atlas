@@ -11,6 +11,8 @@ import {
 
 const BYOK_META_KEY = 'human-atlas::byok::meta';
 const BYOK_SECRET_KEY = 'human-atlas::byok::key';
+const BYOK_HISTORY_KEY = 'human-atlas::byok::history::v1';
+const BYOK_HISTORY_LIMIT = 3;
 
 export const TIER_LABEL = (s) => (
   s >= 80 ? '极显锋芒' : s >= 60 ? '清晰倾向' : s >= 40 ? '弹性灰度' : '反向深潜'
@@ -34,6 +36,39 @@ export const SCALE_GUARD = [
   '- 禁止复述裸分清单凑字数，禁止星座宿命腔与廉价鸡汤，禁止使用 DSM 临床精神病学贴标签。',
   '- 每条核心判断绑定具体维度组合与可拍出来的生活微场景，行动建议需具体可验证。',
 ].join('\n');
+
+/**
+ * 咨询师写作纪律精简版（从 local-studio/prompts.mjs 提炼下放至开源主站，纯前端零依赖）。
+ */
+export const WRITING_LORE_COMPACT = [
+  '## 写作纪律（不可协商）',
+  '- 禁止：复述分数清单凑字数（每次最多带 2 个数字且紧跟人话解释）；星座玄学腔与宿命判词；廉价鸡汤；DSM 临床诊断贴标签；无证据瞎猜。',
+  '- 必须：每条洞察绑定「维度组合 × 可拍出来的生活微场景」；点出自我叙述里可能回避的防御与它在保护什么；给出一周/30天内可验证的微行动（含成功/失败判据）和可直接说出口的句式；证据不足（覆盖 < 60 或生态位 < 10 维）显式标注「假设」。',
+  '- 体例：简体中文第二人称，区分「引擎数据」与「推断」，多写连贯分析段落而非纯要点堆砌。',
+].join('\n');
+
+export const BYOK_FOCUS_TEMPLATES = [
+  {
+    id: 'demystify',
+    label: '综合去魅深谈',
+    prompt: '请帮我做一次彻底去魅的综合深谈：优先穿透我最可能回避的防御机制、两股互相拉扯的高分能量，以及我犹豫/改选最多那几题背后的未竟意图。',
+  },
+  {
+    id: 'relationship',
+    label: '亲密关系卡点',
+    prompt: '请聚焦我的亲密关系与依恋/冲突模式：当我感到不被理解或关系即将深入时，我会如何防御或撤退？给出 2 句不带指责、可直接说出口的沟通句式。',
+  },
+  {
+    id: 'career',
+    label: '职业与精力定位',
+    prompt: '请聚焦我的事业动机、认知风格与金钱观：什么工作环境会迅速把我耗干，什么结构能让我进入心流？给我 2 条 30 天内可验证的精力分配实验。',
+  },
+  {
+    id: 'stress',
+    label: '高压失控复盘',
+    prompt: '请聚焦我在高压耗竭时的退行路径：哪些早期触发点会让我从高光滑向失控？请给我一套可立即执行的「红灯刹车协议」和恢复节奏。',
+  },
+];
 
 function sanitizePromptText(text) {
   return String(text ?? '')
@@ -370,6 +405,10 @@ export function buildStructuredPrompt(report, opt = {}) {
   }
 
   L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push(WRITING_LORE_COMPACT);
+  L.push('');
   L.push('## 我要你做的事');
   L.push('1. 先指出三个我在自我叙述里最可能在回避的东西，并给出支撑它的具体分数组合（不要空谈）。');
   L.push('2. 找出我得分里最矛盾的一组：哪两个高分放在同一个人身上会互相拉扯？它在我生活里可能长什么样？');
@@ -509,6 +548,10 @@ export function buildComparePrompt(payload = {}) {
   }
 
   L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push(WRITING_LORE_COMPACT);
+  L.push('');
   L.push('## 我要你做的事');
   if (isProjection) {
     L.push('1. 结合投射偏差 Top 6，分析我为什么会在这几条轴上高估或低估 TA（是把自己的需求投射给了 TA，还是只看到了 TA 的社交面具？）。');
@@ -592,6 +635,10 @@ export function buildSquadPrompt(payload = {}) {
   }
 
   L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push(WRITING_LORE_COMPACT);
+  L.push('');
   L.push('## 我要你做的事');
   L.push('1. 剖析这支队伍最真实的分工结构：谁在明面推进、谁在隐形承压、谁容易成为沉默的风控或情绪缓冲垫？');
   L.push('2. 针对缘分分最低的一对组合，还原一个最可能发生摩擦的具体协作/聚会场景，并给出中间人（可点名队伍里的其他人）如何协调的机制。');
@@ -613,8 +660,171 @@ export function buildSquadPrompt(payload = {}) {
 export const BYOK_PRESETS = [
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat' },
+  { id: 'siliconflow', label: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
   { id: 'ollama', label: 'Ollama 本地', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:14b' },
 ];
+
+export function loadByokHistory() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = JSON.parse(localStorage.getItem(BYOK_HISTORY_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((item) => item && Array.isArray(item.turns) && item.turns.length).slice(0, BYOK_HISTORY_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function saveByokHistory(entry) {
+  try {
+    if (typeof localStorage === 'undefined' || !entry || !Array.isArray(entry.turns) || !entry.turns.length) return [];
+    const safeEntry = {
+      id: String(entry.id || `byok_${Date.now()}`),
+      title: String(entry.title || '深度解析').slice(0, 48),
+      model: String(entry.model || '').slice(0, 64),
+      updatedAt: Number(entry.updatedAt) || Date.now(),
+      turns: entry.turns
+        .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string')
+        .map((t) => ({ role: t.role, label: String(t.label || ''), content: t.content })),
+    };
+    const prev = loadByokHistory().filter((x) => x.id !== safeEntry.id);
+    const next = [safeEntry, ...prev].slice(0, BYOK_HISTORY_LIMIT);
+    localStorage.setItem(BYOK_HISTORY_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return [];
+  }
+}
+
+export function clearByokHistory() {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(BYOK_HISTORY_KEY);
+  } catch { /* ignore */ }
+}
+
+/**
+ * 零依赖安全 Markdown → 结构化块数组（供 ReportView 用 DOM textContent 构建，零 innerHTML）。
+ * 支持标题（#..####）、无序/有序列表、引用块、分割线、以及行内粗体 **..** 与代码 `..`。
+ */
+export function parseInlineMarkdown(text) {
+  const src = String(text ?? '');
+  const tokens = [];
+  const re = /(\*\*([^*]+)\*\*|`([^`]+)`)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    if (m.index > last) tokens.push({ type: 'text', value: src.slice(last, m.index) });
+    if (m[2] !== undefined) tokens.push({ type: 'strong', value: m[2] });
+    else if (m[3] !== undefined) tokens.push({ type: 'code', value: m[3] });
+    last = re.lastIndex;
+  }
+  if (last < src.length) tokens.push({ type: 'text', value: src.slice(last) });
+  return tokens;
+}
+
+export function parseMarkdownBlocks(md) {
+  const lines = String(md ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  let para = [];
+  let list = null;
+  let quote = [];
+
+  const flushPara = () => {
+    if (!para.length) return;
+    blocks.push({ type: 'p', text: para.join('\n') });
+    para = [];
+  };
+  const flushList = () => {
+    if (!list) return;
+    blocks.push(list);
+    list = null;
+  };
+  const flushQuote = () => {
+    if (!quote.length) return;
+    blocks.push({ type: 'blockquote', text: quote.join('\n') });
+    quote = [];
+  };
+  const flushAll = () => { flushPara(); flushList(); flushQuote(); };
+
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) {
+      flushAll();
+      continue;
+    }
+    const h = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (h) {
+      flushAll();
+      blocks.push({ type: 'heading', level: h[1].length, text: h[2].trim() });
+      continue;
+    }
+    if (/^\s*[-*_]{3,}\s*$/.test(line)) {
+      flushAll();
+      blocks.push({ type: 'hr' });
+      continue;
+    }
+    const qm = /^\s*>\s?(.*)$/.exec(line);
+    if (qm) {
+      flushPara();
+      flushList();
+      quote.push(qm[1]);
+      continue;
+    }
+    const ul = /^\s*[-*•]\s+(.+)$/.exec(line);
+    if (ul) {
+      flushPara();
+      flushQuote();
+      if (!list || list.type !== 'ul') { flushList(); list = { type: 'ul', items: [] }; }
+      list.items.push(ul[1]);
+      continue;
+    }
+    const ol = /^\s*\d+[.)、]\s+(.+)$/.exec(line);
+    if (ol) {
+      flushPara();
+      flushQuote();
+      if (!list || list.type !== 'ol') { flushList(); list = { type: 'ol', items: [] }; }
+      list.items.push(ol[1]);
+      continue;
+    }
+    flushList();
+    flushQuote();
+    para.push(line.trim());
+  }
+  flushAll();
+  return blocks;
+}
+
+/** 测试 OpenAI 兼容端点连通性（轻量 1-token ping 或 /models 探测） */
+export async function testOpenAIConnection({ baseUrl, apiKey = '', model, signal }) {
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase) throw new Error('请先填写 API Base URL');
+  const cleanModel = String(model || '').trim();
+  if (!cleanModel) throw new Error('请先填写模型名称');
+  const endpoint = /\/chat\/completions$/.test(cleanBase)
+    ? cleanBase
+    : `${cleanBase}/chat/completions`;
+  const headers = { 'Content-Type': 'application/json' };
+  const trimmedKey = String(apiKey || '').trim();
+  if (trimmedKey) headers.Authorization = `Bearer ${trimmedKey}`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify({
+      model: cleanModel,
+      messages: [{ role: 'user', content: '回复 OK' }],
+      max_tokens: 6,
+      temperature: 0,
+      stream: false,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status}${errText ? `：${errText.slice(0, 120)}` : ''}`);
+  }
+  return true;
+}
 
 export function loadByokConfig() {
   const def = { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: '', rememberKey: false };
