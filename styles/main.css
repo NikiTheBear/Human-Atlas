@@ -7534,3 +7534,185 @@ button.peer-chip.peer-chip__pick {
   padding-top: 12px;
   border-top: 1px solid var(--border-hair);
 }
+
+/* ---------- Wave 2 · 情境导诊台 ---------- */
+.scenario-desk {
+  margin: 26px 0;
+}
+
+.scenario-desk--hub {
+  margin: 18px 0 22px;
+}
+
+.scenario-desk__head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-family: var(--font-serif, serif);
+}
+
+.scenario-desk__head p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.scenario-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.scenario-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.scenario-pill:hover,
+.scenario-pill.is-on {
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
+.scenario-pill b {
+  font-size: 13.5px;
+}
+
+.scenario-pill span {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.scenario-hub-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.scenario-hub-pill {
+  cursor: pointer;
+  background: var(--bg-card);
+}
+
+.scenario-hub-pill.is-on {
+  border-color: var(--gold);
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.scenario-active {
+  margin-bottom: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--gold) 50%, var(--border));
+  background: var(--bg-card);
+}
+
+.scenario-active__top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.scenario-active__title {
+  margin: 4px 0 3px;
+  font-size: 17px;
+}
+
+.scenario-active__desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.scenario-active__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scenario-active__count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.scenario-active__bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-hair);
+  overflow: hidden;
+  margin: 12px 0;
+}
+
+.scenario-active__bar i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transition: width 320ms ease;
+}
+
+.scenario-active__vols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scenario-vol-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scenario-vol-chip.is-next {
+  border-color: var(--vc, var(--gold));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc, var(--gold)) 35%, transparent);
+}
+
+.scenario-vol-chip.is-done {
+  opacity: 0.72;
+}
+
+.scenario-vol-chip__no {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--vc, var(--gold));
+  font-weight: 600;
+}
+
+.scenario-vol-chip small {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.scenario-active__cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.vol-card.is-scenario-hit {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--gold) 55%, transparent);
+}

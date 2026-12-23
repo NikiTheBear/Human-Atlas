@@ -7,9 +7,9 @@
    ============================================================ */
 
 import { el, go, clamp, round, toast } from '../core/utils.js';
-import { save, hasProgress, answeredCount, importJSON, mergeImportedState, reset } from '../core/storage.js';
+import { save, hasProgress, answeredCount, importJSON, mergeImportedState, reset, loadActiveScenario, saveActiveScenario } from '../core/storage.js';
 import { emblemSvg } from '../viz/emblemsSvg.js';
-import { THEMATIC_PACKS } from '../core/express.js';
+import { THEMATIC_PACKS, SCENARIO_PATHS, scenarioProgress } from '../core/express.js';
 import {
   openNicknameDialog, openImportDialog, openSoulDialog, confirmDialog,
 } from './Dialogs.js';
@@ -344,6 +344,78 @@ export function renderHub(root, ctx) {
   hero.appendChild(side);
   root.appendChild(hero);
 
+  /* ---------- 情境导诊台（激活路线置顶 + 6 大困扰胶囊） ---------- */
+  const activeScId = loadActiveScenario();
+  const activeSc = activeScId ? scenarioProgress(state, activeScId, DATA) : null;
+  const scSection = el('section', { class: 'scenario-desk scenario-desk--hub', id: 'hub-scenario-desk' });
+
+  if (activeSc) {
+    const pct = Math.round((activeSc.doneCount / Math.max(1, activeSc.totalCount)) * 100);
+    scSection.appendChild(el('div', { class: 'scenario-active' }, [
+      el('div', { class: 'scenario-active__top' }, [
+        el('div', {}, [
+          el('span', { class: 'eyebrow', text: '当前情境路线' }),
+          el('h3', { class: 'scenario-active__title', text: activeSc.title }),
+          el('p', { class: 'scenario-active__desc', text: activeSc.desc }),
+        ]),
+        el('div', { class: 'scenario-active__meta' }, [
+          el('span', { class: 'scenario-active__count', text: `${activeSc.doneCount} / ${activeSc.totalCount} 卷` }),
+          el('button', {
+            type: 'button',
+            class: 'btn btn--sm btn--ghost',
+            text: '清除路线',
+            onclick: () => { saveActiveScenario(''); go('#/'); },
+          }),
+        ]),
+      ]),
+      el('div', { class: 'scenario-active__bar' }, [
+        el('i', { style: { width: `${pct}%` } }),
+      ]),
+      el('div', { class: 'scenario-active__vols' }, activeSc.vols.map((v) => el('button', {
+        type: 'button',
+        class: `scenario-vol-chip${v.done ? ' is-done' : activeSc.nextVol?.volume_id === v.volume_id ? ' is-next' : ''}`,
+        style: { '--vc': v.theme_color },
+        onclick: () => go(v.done ? `#/report/${v.volume_id}` : `#/vol/${v.volume_id}`),
+      }, [
+        el('span', { class: 'scenario-vol-chip__no', text: `V${v.index}` }),
+        el('span', { text: v.title }),
+        el('small', { text: v.done ? '已归档' : v.answered > 0 ? `${v.answered}/${v.total}` : '启封' }),
+      ]))),
+      activeSc.nextVol
+        ? el('div', { class: 'scenario-active__cta' }, [
+          el('button', {
+            type: 'button',
+            class: 'btn btn--sm btn--solid',
+            text: `继续下一卷：Vol.${activeSc.nextVol.index}《${activeSc.nextVol.title}》 →`,
+            onclick: () => go(`#/vol/${activeSc.nextVol.volume_id}`),
+          }),
+          activeSc.packId
+            ? el('a', { class: 'btn btn--sm btn--ghost', href: `#/express/pack/${activeSc.packId}`, text: '先做 10 题快诊' })
+            : null,
+        ])
+        : el('div', { class: 'scenario-active__cta' }, [
+          el('span', { class: 'chip', text: '本条路线已通关 · 可前往全息报告查看跨卷读心' }),
+          el('a', { class: 'btn btn--sm btn--gold', href: '#/report', text: '打开全息报告' }),
+        ]),
+    ]));
+  }
+
+  scSection.appendChild(el('div', { class: 'scenario-hub-pills' }, [
+    el('span', { class: 'hub-pack-pills__label', text: '情境导诊：' }),
+    ...SCENARIO_PATHS.map((sc) => el('button', {
+      type: 'button',
+      class: `hub-pack-pill scenario-hub-pill${activeScId === sc.id ? ' is-on' : ''}`,
+      text: sc.short,
+      title: sc.desc,
+      onclick: () => {
+        saveActiveScenario(sc.id);
+        if (sc.packId) go(sc.route);
+        else go('#/');
+      },
+    })),
+  ]));
+  root.appendChild(scSection);
+
   /* ---------- 分辑统计 ---------- */
   const seriesStats = el('div', { class: 'series-stats' }, [
     el('div', { class: 'series-stat' }, [
@@ -369,6 +441,7 @@ export function renderHub(root, ctx) {
   }));
 
   /* ---------- 卷宗矩阵 ---------- */
+  const activeScSet = new Set(activeSc?.volumes || []);
   const shown = activeSeries === 'core' ? coreIds
     : activeSeries === 'expansion' ? expIds
       : VOL_IDS;
@@ -394,7 +467,7 @@ export function renderHub(root, ctx) {
   shown.forEach((vid) => {
     const vol = DATA.volumes[vid];
     if (!vol) return;
-    grid.appendChild(volumeCard(vol, {
+    const card = volumeCard(vol, {
       state,
       dimMap: DATA.dimMap,
       onOpen: (id) => {
@@ -404,7 +477,9 @@ export function renderHub(root, ctx) {
         else if (started) go(`#/quiz/${id}`);
         else go(`#/vol/${id}`);
       },
-    }));
+    });
+    if (activeScSet.has(vid)) card.classList.add('is-scenario-hit');
+    grid.appendChild(card);
   });
   root.appendChild(grid);
 

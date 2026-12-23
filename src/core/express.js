@@ -349,3 +349,97 @@ export function recommendNextVolumes(state, expressVol, DATA, scores = {}, zScor
 
   return candidates.sort((a, b) => b.rankScore - a.rankScore).slice(0, limit);
 }
+
+/** 情境导诊台：6 大当下真实困扰 → 2–3 卷通关路线（盘活第二辑破圈深水八卷） */
+export const SCENARIO_PATHS = [
+  {
+    id: 'intimacy',
+    title: '亲密关系里的反复内耗',
+    short: '亲密内耗',
+    desc: '看清依恋防线、早期退让剧本与冲突时的沟通模式。',
+    volumes: ['vol7', 'vol13', 'vol15'],
+    route: '#/vol/vol7',
+  },
+  {
+    id: 'career',
+    title: '职场博弈与事业方向',
+    short: '职场与方向',
+    desc: '拆解你的权力感度、思维棱镜与有限精力分配。',
+    volumes: ['vol3', 'vol5', 'vol6'],
+    route: '#/vol/vol3',
+  },
+  {
+    id: 'stress',
+    title: '情绪过载与高压刹车',
+    short: '情绪与高压',
+    desc: '定位耗竭退行路径、核心执念与高敏过载阈值。',
+    volumes: ['vol8', 'vol12', 'vol16'],
+    route: '#/vol/vol8',
+  },
+  {
+    id: 'money',
+    title: '金钱观与安全感',
+    short: '金钱安全感',
+    desc: '对照价值排序、自主退路与潜意识金钱脚本。',
+    volumes: ['vol4', 'vol6', 'vol14'],
+    route: '#/vol/vol4',
+  },
+  {
+    id: 'philosophy',
+    title: '哲学与认知底色',
+    short: '认知底色',
+    desc: '直入第二辑：荣格八维功能栈、阵营九宫格与道德基础。',
+    volumes: ['vol9', 'vol10', 'vol11'],
+    route: '#/vol/vol9',
+  },
+  {
+    id: 'warmup',
+    title: '先用 2 分钟热身',
+    short: '2 分钟快诊',
+    desc: '10 题亲密微诊断零压力起步，答完自动同步至对应正卷。',
+    volumes: ['vol7', 'vol13'],
+    packId: 'rel',
+    route: '#/express/pack/rel',
+  },
+];
+
+export function getScenarioPath(id) {
+  return id ? SCENARIO_PATHS.find((s) => s.id === id) || null : null;
+}
+
+export function scenarioProgress(state, scenarioId, DATA = null) {
+  const sc = getScenarioPath(scenarioId);
+  if (!sc) return null;
+  const completedSet = new Set(state?.completedVolumes || []);
+  const vols = sc.volumes.map((vid) => {
+    const v = DATA?.volumes?.[vid];
+    const done = completedSet.has(vid);
+    const ansMap = state?.answersByVolume?.[vid] || {};
+    const total = (v?.questions || []).length;
+    const answered = (v?.questions || []).filter((q) => {
+      const rec = ansMap[q.id];
+      return Boolean(rec && !rec.draft && rec.value !== undefined && rec.value !== null);
+    }).length;
+    return {
+      volume_id: vid,
+      index: v?.index || 0,
+      title: v?.title || vid,
+      subtitle: v?.subtitle || '',
+      theme_color: v?.theme_color || '#9A7B45',
+      done,
+      answered,
+      total,
+      remaining: Math.max(0, total - answered),
+    };
+  });
+  const doneCount = vols.filter((v) => v.done).length;
+  const nextVol = vols.find((v) => !v.done) || null;
+  return {
+    ...sc,
+    vols,
+    doneCount,
+    totalCount: vols.length,
+    nextVol,
+    allDone: doneCount >= vols.length,
+  };
+}

@@ -11,6 +11,8 @@
 
 import { el, go, round } from '../core/utils.js';
 import { emblemSvg } from '../viz/emblemsSvg.js';
+import { SCENARIO_PATHS } from '../core/express.js';
+import { loadActiveScenario, saveActiveScenario } from '../core/storage.js';
 
 /* ------------------------------------------------------------
    小工具
@@ -587,6 +589,32 @@ export function renderGuide(root, ctx) {
   }
 
   wrap.appendChild(grid);
+
+  /* ---------- 情境导诊台 ---------- */
+  const guideScenarios = el('section', { class: 'scenario-desk', id: 'guide-scenario-desk' });
+  const activeScId = loadActiveScenario();
+  guideScenarios.appendChild(el('div', { class: 'scenario-desk__head' }, [
+    el('h2', { text: '你此刻最想搞清楚什么？' }),
+    el('p', { text: '选一个当下真实的困扰，直接生成 2–3 卷通关路线（自动置顶在大厅并串连第二辑破圈深水卷）。' }),
+  ]));
+  const scGrid = el('div', { class: 'scenario-pills' });
+  SCENARIO_PATHS.forEach((sc) => {
+    const isOn = sc.id === activeScId;
+    scGrid.appendChild(el('button', {
+      type: 'button',
+      class: `scenario-pill${isOn ? ' is-on' : ''}`,
+      onclick: () => {
+        markSeen();
+        saveActiveScenario(sc.id);
+        go(sc.packId ? sc.route : '#/');
+      },
+    }, [
+      el('b', { text: sc.title }),
+      el('span', { text: sc.desc }),
+    ]));
+  });
+  guideScenarios.appendChild(scGrid);
+  wrap.appendChild(guideScenarios);
 
   /* ---------- 底部三路分流 ---------- */
   const tail = el('section', { class: 'guide-tail' });

@@ -7,6 +7,7 @@ const LS_LEGACY_KEY = 'human-atlas::state::v3';
 const LS_THEME = 'human-atlas::theme';
 const LS_META = 'human-atlas::meta';
 const LS_PEERS = 'human-atlas::peers::v1';
+const LS_SCENARIO = 'human-atlas::activeScenario';
 const SS_PENDING_INVITE = 'human-atlas::pendingCompareInvite';
 export const SCHEMA_VERSION = '4.0';
 export const CODE_PREFIX = 'HA4-';
@@ -702,5 +703,23 @@ export function loadPendingCompareInvite() {
 export function clearPendingCompareInvite() {
   try {
     if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SS_PENDING_INVITE);
+  } catch { /* ignore */ }
+}
+
+/** 情境导诊台：记录当前用户选中的通关路线 id（纯本地偏好） */
+export function loadActiveScenario() {
+  try {
+    if (typeof localStorage === 'undefined') return '';
+    return localStorage.getItem(LS_SCENARIO) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveActiveScenario(id) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (id) localStorage.setItem(LS_SCENARIO, String(id));
+    else localStorage.removeItem(LS_SCENARIO);
   } catch { /* ignore */ }
 }
