@@ -81,7 +81,7 @@ export function resolveEffectiveComputed(state, DATA) {
        若留在桶里，DATA.volumes['__express'] 是 undefined，不会产生任何归属，
        所以这里直接跳过即可。 */
     if (v === '__express' || v.startsWith('__express_')) continue;
-    if (bucket && Object.keys(bucket).length) localVols.add(v);
+    if (bucket && Object.values(bucket).some((r) => r && !r.draft && r.value !== undefined && r.value !== null)) localVols.add(v);
   }
   const liveOwnedDims = new Set();
   for (const v of localVols) {
@@ -130,15 +130,24 @@ export function resolveEffectiveComputed(state, DATA) {
     tier: maskTier,
   };
 
-  /* ---- 5. 价值金字塔 / 压力退行态 ---- */
+  /* ---- 5. 价值金字塔 / 压力退行态 / 证据强度 ---- */
   const topValues = (Array.isArray(live?.topValues) && live.topValues.length)
     ? live.topValues
     : [...(state?.topValues || [])];
   const pressure = live?.pressure || state?.pressureStyle || null;
 
+  const evidence = {};
+  const counts = {};
+  for (const d of finiteDims) {
+    if (liveOwnedDims.has(d) && Number.isFinite(live?.evidence?.[d])) evidence[d] = live.evidence[d];
+    if (liveOwnedDims.has(d) && Number.isFinite(live?.counts?.[d])) counts[d] = live.counts[d];
+  }
+
   return {
     scores,
     zScores,
+    evidence,
+    counts,
     mask,
     maskDetail,
     topValues,
@@ -366,6 +375,45 @@ export function matchArchetype(scores, ARCHETYPES) {
   };
 }
 
+/**
+ * 双轨原型对照：绝对分原型（当前行为表象）× 个人相对尖峰 Z 轨原型。
+ * 解决温和型/极速档用户绝对分聚在 50 附近、锋芒被掩盖的痛点。
+ */
+export function matchDualTrackArchetypes(scores, zScores, ARCHETYPES, dimMap = null) {
+  const abs = matchArchetype(scores || {}, ARCHETYPES);
+  const zMapped = {};
+  for (const [d, z] of Object.entries(zScores || {})) {
+    if (!Number.isFinite(z)) continue;
+    zMapped[d] = round(50 + clamp(z, -3, 3) * 15, 1);
+  }
+  const hasZ = Object.keys(zMapped).length > 0;
+  const zTrack = hasZ ? matchArchetype(zMapped, ARCHETYPES) : null;
+  const diverged = Boolean(abs?.best?.id && zTrack?.best?.id && abs.best.id !== zTrack.best.id);
+
+  const nearUnlock = (abs?.ranked || [])
+    .filter((r) => r.coverage >= 0.35 && r.coverage < ARCH_COVERAGE_MIN)
+    .map((r) => {
+      const reqDims = new Set([
+        ...Object.keys(r.weights || {}),
+        ...Object.keys(r.negWeights || {}),
+      ]);
+      const missingDims = Array.from(reqDims).filter((d) => !Number.isFinite(scores?.[d]));
+      const missingVolumes = dimMap
+        ? Array.from(new Set(missingDims.map((d) => dimMap[d]?.volume).filter(Boolean)))
+        : [];
+      return {
+        ...r,
+        missingDims,
+        missingVolumes,
+      };
+    })
+    .sort((a, b) => (a.missingVolumes.length - b.missingVolumes.length)
+      || (b.coverage - a.coverage)
+      || (b.fit - a.fit));
+
+  return { abs, zTrack, diverged, nearUnlock };
+}
+
 /* ------------------------------------------------------------
    跨卷交叉规则
    ------------------------------------------------------------ */
@@ -402,6 +450,81 @@ export function matchCrossRules(scores, mask, CROSS_RULES, completedVolumes = []
     out.push({ ...rule, hits });
   }
   return out;
+}
+
+/**
+ * 临界未触发跨卷规则雷达：已满足卷解锁门槛、但尚有条件差 <= margin 分触发的规则。
+ */
+export function nearMissCrossRules(scores, mask, CROSS_RULES = [], completedVolumes = [], { margin = 6, limit = 5 } = {}) {
+  const doneSet = new Set(completedVolumes || []);
+  const out = [];
+  for (const rule of CROSS_RULES || []) {
+    const reqs = rule.required_volumes || [];
+    if (reqs.some((v) => !doneSet.has(v))) continue;
+    const conds = rule.conditions || [];
+    if (!conds.length) continue;
+
+    let allFinite = true;
+    const gaps = [];
+    for (const c of conds) {
+      const v = c.dim === 'mask'
+        ? (typeof mask === 'number' ? mask : mask?.value)
+        : scores?.[c.dim];
+      if (!Number.isFinite(v)) { allFinite = false; break; }
+      let gap = 0;
+      let ok = true;
+      switch (c.op) {
+        case '>=': ok = v >= c.val; gap = ok ? 0 : c.val - v; break;
+        case '>': ok = v > c.val; gap = ok ? 0 : Math.max(0.1, c.val - v); break;
+        case '<=': ok = v <= c.val; gap = ok ? 0 : v - c.val; break;
+        case '<': ok = v < c.val; gap = ok ? 0 : Math.max(0.1, v - c.val); break;
+        default: allFinite = false; break;
+      }
+      if (!ok) gaps.push({ dim: c.dim, op: c.op, val: c.val, current: round(v, 1), gap: round(gap, 1) });
+    }
+    if (!allFinite || !gaps.length) continue;
+    if (gaps.some((g) => g.gap > margin)) continue;
+    const maxGap = Math.max(...gaps.map((g) => g.gap));
+    const totalGap = round(gaps.reduce((s, g) => s + g.gap, 0), 1);
+    out.push({ ...rule, gaps, maxGap: round(maxGap, 1), totalGap });
+  }
+  return out
+    .sort((a, b) => (a.maxGap - b.maxGap) || (a.totalGap - b.totalGap))
+    .slice(0, Math.max(1, limit));
+}
+
+/**
+ * 补卷杠杆推荐：仅缺 1 卷且当前已测条件全部满足的跨卷规则，按缺失卷聚类返回 Top 2。
+ */
+export function nextVolumeRuleLeverage(scores, mask, CROSS_RULES = [], completedVolumes = []) {
+  const doneSet = new Set(completedVolumes || []);
+  const byVol = new Map();
+
+  for (const rule of CROSS_RULES || []) {
+    const reqs = rule.required_volumes || [];
+    const missing = reqs.filter((v) => !doneSet.has(v));
+    if (missing.length !== 1) continue;
+    const conds = rule.conditions || [];
+    let tested = 0;
+    let allOk = true;
+    for (const c of conds) {
+      const v = c.dim === 'mask'
+        ? (typeof mask === 'number' ? mask : mask?.value)
+        : scores?.[c.dim];
+      if (!Number.isFinite(v)) continue;
+      tested += 1;
+      if (!testCondition(c, scores, mask)) { allOk = false; break; }
+    }
+    if (!allOk || tested === 0) continue;
+    const volId = missing[0];
+    if (!byVol.has(volId)) byVol.set(volId, []);
+    byVol.get(volId).push({ id: rule.id, title: rule.title, tag: rule.tag });
+  }
+
+  return Array.from(byVol.entries())
+    .map(([volId, rules]) => ({ volId, count: rules.length, rules: rules.slice(0, 4) }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 2);
 }
 
 /* ------------------------------------------------------------
@@ -668,6 +791,8 @@ export function buildHolographicReport(state, DATA) {
     totalVolumes: Object.keys(DATA.volumes || {}).length,
     scores,
     zScores,
+    evidence: state.evidence || eff?.evidence || {},
+    counts: state.counts || eff?.counts || {},
     mask,
     cross,
     archetype,

@@ -551,7 +551,7 @@ check('print.css 也没有 content-visibility 声明',
 
 /* 报告页的 9 个板块 id 都要在 ReportView/LabView 里存在 */
 const lab = read('src/components/LabView.js');
-['r-dash', 'r-mirror', 'r-cross', 'r-dual', 'r-sandbox', 'r-parliament',
+['r-dash', 'r-mirror', 'r-cross', 'r-dual', 'r-mask-lab', 'r-sandbox', 'r-parliament',
   'r-timeline', 'r-archives', 'r-manual', 'r-export'].forEach((id) => {
   const inReport = new RegExp(`id: '${id}'`).test(report);
   const inLab = new RegExp(`id: '${id}'`).test(lab);
@@ -637,7 +637,7 @@ hr('14 · 渲染层冒烟测试（防「数据对但看不见」）');
 
   if (hasSmoke) {
     const smoke = read('tests/render-smoke.mjs');
-    check('断言 .rsec 数量为 9', /rsec === 9/.test(smoke) || /有 9 个报告板块/.test(smoke));
+    check('断言 .rsec 数量为 10', /rsec === 10/.test(smoke) || /有 10 个报告板块/.test(smoke));
     check('断言正文长度（防空壳）', /textLen.*>= 4000|正文 ≥ 4000/.test(smoke));
     check('断言板块高度不等于 720 占位值', /every\(\(h\) => h === 720\)/.test(smoke));
     check('覆盖全部主要路由',

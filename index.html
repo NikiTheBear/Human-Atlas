@@ -45,7 +45,37 @@
     <script>
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
+          let userReload = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (userReload && !document.body.classList.contains('is-immersive')) {
+              window.location.reload();
+            }
+          });
+          navigator.serviceWorker.register('./sw.js').then((reg) => {
+            const notify = (worker) => {
+              if (!worker) return;
+              window.dispatchEvent(new CustomEvent('ha:sw-update', {
+                detail: {
+                  apply: () => {
+                    if (document.body.classList.contains('is-immersive')) return false;
+                    userReload = true;
+                    worker.postMessage({ type: 'SKIP_WAITING' });
+                    return true;
+                  },
+                },
+              }));
+            };
+            if (reg.waiting && navigator.serviceWorker.controller) notify(reg.waiting);
+            reg.addEventListener('updatefound', () => {
+              const nw = reg.installing;
+              if (!nw) return;
+              nw.addEventListener('statechange', () => {
+                if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                  notify(nw);
+                }
+              });
+            });
+          }).catch(() => {});
         });
       }
     </script>

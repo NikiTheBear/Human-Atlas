@@ -5,7 +5,8 @@
    ============================================================ */
 
 const CACHE_NAME = 'human-atlas-__BUILD_HASH__';
-const PRECACHE_URLS = [
+const IS_DEV = CACHE_NAME.includes('__BUILD_' + 'HASH__');
+const PRECACHE_URLS = /* __PRECACHE_URLS__ */ [
   './',
   './index.html',
   './manifest.webmanifest',
@@ -16,11 +17,20 @@ const PRECACHE_URLS = [
 ];
 
 self.addEventListener('install', (event) => {
+  if (IS_DEV) {
+    self.skipWaiting();
+    return;
+  }
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
-      .then(() => self.skipWaiting()),
+      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {})),
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -36,6 +46,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (IS_DEV) return;
   const req = event.request;
   if (req.method !== 'GET') return;
 
@@ -53,7 +64,9 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html'))),
+        .catch(() => caches.match(req)
+          .then((hit) => hit || caches.match('./index.html'))
+          .then((hit) => hit || new Response('', { status: 503, statusText: 'Offline' }))),
     );
     return;
   }
@@ -68,7 +81,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || new Response('', { status: 503, statusText: 'Offline' }));
       return cached || networkFetch;
     }),
   );

@@ -53,6 +53,32 @@ export const THEMATIC_PACKS = [
       'v14_q01', 'v14_q02',
     ],
   },
+  {
+    id: 'mind',
+    title: '认知星盘与道德阵营',
+    badge: '认知 · 10 题',
+    subtitle: '10 题 · 约 2 分钟',
+    estimated_minutes: 2,
+    intro: '精选第二辑荣格八维认知功能、D&D 秩序良善阵营与哲学道德底线原题。约 2 分钟勾勒思维引擎与判断坐标，作答自动同步至对应正卷。',
+    questions: [
+      'v9_q01', 'v9_q03', 'v9_q04', 'v9_q07',
+      'v10_q01', 'v10_q03', 'v10_q06',
+      'v11_q01', 'v11_q05', 'v11_q09',
+    ],
+  },
+  {
+    id: 'wealth',
+    title: '金钱脚本与时间观',
+    badge: '财富 · 10 题',
+    subtitle: '10 题 · 约 2 分钟',
+    estimated_minutes: 2,
+    intro: '精选金钱回避/崇拜/地位/警觉脚本、时间观、价值边界与安全退路原题。约 2 分钟透视财富心理与安全感结构，作答自动同步至对应正卷。',
+    questions: [
+      'v14_q01', 'v14_q02', 'v14_q05', 'v14_q06', 'v14_q08',
+      'v4_q08', 'v4_q13', 'v4_q19',
+      'v6_q02', 'v6_q05',
+    ],
+  },
 ];
 
 export function getThematicPack(packId) {
@@ -382,6 +408,7 @@ export const SCENARIO_PATHS = [
     short: '金钱安全感',
     desc: '对照价值排序、自主退路与潜意识金钱脚本。',
     volumes: ['vol4', 'vol6', 'vol14'],
+    warmupPackId: 'wealth',
     route: '#/vol/vol4',
   },
   {
@@ -390,6 +417,7 @@ export const SCENARIO_PATHS = [
     short: '认知底色',
     desc: '直入第二辑：荣格八维功能栈、阵营九宫格与道德基础。',
     volumes: ['vol9', 'vol10', 'vol11'],
+    warmupPackId: 'mind',
     route: '#/vol/vol9',
   },
   {

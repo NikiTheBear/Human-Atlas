@@ -78,8 +78,55 @@
   .no-print,
   .theme-toggle,
   .btn,
-  .mirror-face__foot {
+  .mirror-face__foot,
+  .rfold__toggle,
+  #r-export,
+  .byok-panel,
+  .e2ee-room,
+  .norm-legend__toggle,
+  .cover-quickbar,
+  .dash-tabs,
+  .dual-export-row,
+  .sandbox__presets,
+  .timeline__input,
+  .scatter-filters,
+  .next-station,
+  .skip-link,
+  .social-subnav,
+  .cmp-form,
+  .peer-book,
+  .cmp-share-bar,
+  .ai-prompt-bar,
+  .cmp-stress,
+  .squad-input,
+  .report-toc,
+  .report-toc-fab,
+  .font-toggle,
+  .sw-update-bar,
+  .mirror-toolbar,
+  .note-box__toggle,
+  .exp-add-btn {
     display: none !important;
+  }
+
+  /* HA-7 · A4 打印编排器选择性隐藏 */
+  body[data-print-hide~="mask"] #r-mask-lab { display: none !important; }
+  body[data-print-hide~="sandbox"] #r-sandbox,
+  body[data-print-hide~="sandbox"] #r-parliament { display: none !important; }
+  body[data-print-hide~="timeline"] #r-timeline { display: none !important; }
+  body[data-print-hide~="archives"] #r-archives { display: none !important; }
+
+  .rfold__inner {
+    display: block !important;
+    grid-template-rows: none !important;
+  }
+
+  .rfold__body {
+    overflow: visible !important;
+  }
+
+  .dash-pane {
+    display: block !important;
   }
 
   #app, .page, .page--narrow {
@@ -232,6 +279,46 @@
 
   /* 长图/图表保持清晰 */
   svg { shape-rendering: geometricPrecision; }
+
+  /* HA-7 · 双人合盘 & 群像星图 A4 精排 */
+  .cmp-verdict,
+  .eco-card,
+  .act-item,
+  .board-col,
+  .squad-role,
+  .squad-charter__item,
+  .squad-patch {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .eco-grid {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10pt !important;
+  }
+  .act-list {
+    display: grid !important;
+    gap: 8pt !important;
+  }
+  .board-grid {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10pt !important;
+  }
+  .squad-roles {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10pt !important;
+  }
+  .affinity {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    overflow: visible !important;
+  }
+  .squad-charter {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 
   .page-break {
     break-before: page;

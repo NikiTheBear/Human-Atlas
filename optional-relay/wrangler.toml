@@ -1,0 +1,9 @@
+name = "human-atlas-e2ee-relay"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# 使用前先运行：npx wrangler kv namespace create ATLAS_ROOMS
+# 并将返回的 id 填入下方：
+[[kv_namespaces]]
+binding = "ATLAS_ROOMS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

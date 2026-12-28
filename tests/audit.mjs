@@ -799,3 +799,4 @@ if (issues.length) {
 }
 console.log(line());
 process.exit(issues.length ? 1 : 0);
+process.exit(issues.length ? 1 : 0);

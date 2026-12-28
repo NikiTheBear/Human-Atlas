@@ -8,6 +8,7 @@
     "start": "node serve.js",
     "dev": "node serve.js",
     "data": "node scripts/build-data.js",
+    "build:norms": "node scripts/build-norms.js",
     "single": "node scripts/build-single.js",
     "build": "node scripts/build-single.js && node scripts/build.js",
     "test": "node tests/verify-scoring.js && node tests/verify-engine.js",

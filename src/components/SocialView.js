@@ -4,18 +4,27 @@
    · SquadView：3–6 人群像星图
    ============================================================ */
 
-import { el, round, toast, copyText, downloadText, uid } from '../core/utils.js';
+import { el, round, toast, copyText, downloadText, uid, parseHash } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
-import { decodeSoulCode, encodeSoulCode, save, loadSavedPeers, savePeer } from '../core/storage.js';
-import { buildSquadPrompt } from '../core/dossierCore.js';
+import {
+  decodeSoulCode, encodeSoulCode, save, loadSavedPeers, savePeer,
+  listProfiles, loadProfileSummary, savePendingComparePair,
+} from '../core/storage.js';
+import { compareStates } from '../core/comparator.js';
+import { scoreAllEcologies } from '../core/ecology.js';
+import { buildSquadPrompt, buildJohariPrompt } from '../core/dossierCore.js';
+import { canScanQrImage, decodeQrFromImageFile } from '../core/qrScan.js';
 import { downloadJohariPoster, downloadSquadPoster } from './Exporter.js';
 import { openQrDialog } from './Dialogs.js';
+import { createByokPanel } from './ByokPanel.js';
+import { createE2eeRoomPanel, submitEncryptedJohariReply } from './E2eeRoomPanel.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari,
   johariResult, aggregateJohariReplies, fillName,
 } from '../core/johari.js';
 import {
-  assignRoles, roleMeta, affinityMatrix, coverage, squadCharter, SQUAD_ROLES,
+  assignRoles, roleMeta, affinityMatrix, coverage, squadCharter,
+  suggestSquadPatch, SQUAD_ROLES,
 } from '../core/squad.js';
 
 const socialHead = (no, title, hint) => el('div', { class: 'rsec__head' }, [
@@ -32,7 +41,7 @@ export function renderJohari(root, ctx) {
   const { App, DATA, go } = ctx;
   const state = App.state;
 
-  const parts = (location.hash || '').replace(/^#\//, '').split('/').filter(Boolean);
+  const { parts } = parseHash();
   // #/johari            → 发起（生成邀请链接）
   // #/johari/<HA4J码>    → 好友作答
   let code = null;
@@ -146,8 +155,45 @@ export function renderJohari(root, ctx) {
       html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg><span>印象码只包含你的 12 个维度分数与昵称，不含任何答题原文。好友提交后会得到一条 <code>HA4J-</code> 回传码，发回给你后在下方粘贴即可拆开盲盒。</span>',
     }));
 
+    /* ---------- HA-12 · 可选 E2EE 加密盲盒房（默认折叠，保留 HA4J- 短码主路径） ---------- */
+    const inboxSec = buildJohariInbox(state, DATA);
+    const ingestEncryptedReply = (item) => {
+      const dec = decodeJohari(item.code);
+      if (!dec.ok) return false;
+      const list = Array.isArray(state.johariReplies) ? state.johariReplies : [];
+      state.johariReplies = list;
+      const existIdx = list.findIndex((r) => r.code === item.code);
+      const entry = {
+        id: existIdx >= 0 ? list[existIdx].id : uid('jr'),
+        name: item.nickname || (dec.nickname && dec.nickname !== state.nickname ? dec.nickname : '') || `好友 ${list.length + 1}`,
+        relation: item.relation || '朋友',
+        code: item.code,
+        scores: dec.scores,
+        addedAt: Date.now(),
+      };
+      if (existIdx >= 0) list[existIdx] = entry;
+      else list.push(entry);
+      save(state, { immediate: true });
+      inboxSec._paint?.(list.length >= 2 ? 'consensus' : entry.id);
+      return true;
+    };
+    wrap.appendChild(createE2eeRoomPanel({
+      mode: 'johari',
+      id: 'johari-e2ee-room',
+      getHostCode: () => jCode,
+      nickname: state.nickname || '',
+      onGuestJohari: (item) => {
+        ingestEncryptedReply(item);
+        inboxSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+      onBatchJohari: (items) => {
+        items.forEach(ingestEncryptedReply);
+        inboxSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    }));
+
     /* ---------- 拆开好友回传盲盒（单人四象限 + 多好友共识与情境分歧） ---------- */
-    wrap.appendChild(buildJohariInbox(state, DATA));
+    wrap.appendChild(inboxSec);
   } else {
     wrap.appendChild(el('p', {
       class: 'sandbox__hint',
@@ -178,8 +224,29 @@ export function renderJohari(root, ctx) {
     }
     go(`#/johari/${encodeURIComponent(candidate)}`);
   };
+  const gQrIn = el('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  const gQrBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--ghost',
+    style: { display: 'none' },
+    text: '识图导码',
+    onclick: () => gQrIn.click(),
+  });
+  gQrIn.addEventListener('change', async () => {
+    const f = gQrIn.files?.[0];
+    gQrIn.value = '';
+    if (!f) return;
+    const r = await decodeQrFromImageFile(f);
+    if (!r.ok) { toast(r.error || '未识别到清晰二维码'); return; }
+    guestInput.value = r.code;
+    toast('已识别二维码中的印象码');
+  });
+  canScanQrImage().then((ok) => { if (ok) gQrBtn.style.display = ''; });
+
   guestCard.appendChild(guestInput);
   guestCard.appendChild(el('div', { class: 'express-actions', style: { marginTop: '12px' } }, [
+    gQrBtn,
+    gQrIn,
     el('button', {
       class: 'btn btn--sm btn--solid',
       type: 'button',
@@ -272,9 +339,28 @@ function buildJohariInbox(state, DATA) {
     },
   });
 
+    const jQrIn = el('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+    const jQrBtn = el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      style: { display: 'none' },
+      text: '识图导码',
+      onclick: () => jQrIn.click(),
+    });
+    jQrIn.addEventListener('change', async () => {
+      const f = jQrIn.files?.[0];
+      jQrIn.value = '';
+      if (!f) return;
+      const r = await decodeQrFromImageFile(f);
+      if (!r.ok) { toast(r.error || '未识别到清晰二维码'); return; }
+      codeTa.value = r.code;
+      toast('已识别二维码中的回传码');
+    });
+    canScanQrImage().then((ok) => { if (ok) jQrBtn.style.display = ''; });
+
   sec.appendChild(el('div', { class: 'johari-inbox__form' }, [
     codeTa,
-    el('div', { class: 'johari-inbox__meta' }, [nameIn, relRow, addBtn]),
+    el('div', { class: 'johari-inbox__meta' }, [nameIn, relRow, jQrBtn, jQrIn, addBtn]),
   ]));
   sec.appendChild(board);
 
@@ -385,6 +471,49 @@ function buildJohariInbox(state, DATA) {
       }),
     ]));
 
+    // HA-4 · 乔哈里 AI 精读密文与 BYOK 深谈面板
+    const getJohariPrompt = (extra = {}) => buildJohariPrompt({
+      agg,
+      res: viewRes,
+      nickname: state.nickname || '',
+      dimMap: DATA.dimMap,
+      focusQuestion: extra.focusQuestion || '',
+    });
+    board.appendChild(el('div', { class: 'ai-prompt-bar', id: 'johari-ai-prompt' }, [
+      el('div', {}, [
+        el('b', { text: '乔哈里窗 AI 精读密文（含刻度防误读）' }),
+        el('p', { text: '已打包四象限、一致度与情境面具分歧榜，粘给任意大模型即可拆解自评与他评温差。' }),
+      ]),
+      el('div', { class: 'ai-prompt-bar__acts' }, [
+        el('button', {
+          type: 'button',
+          class: 'btn btn--sm btn--solid',
+          text: '复制乔哈里密文',
+          onclick: async () => {
+            const ok = await copyText(getJohariPrompt());
+            toast(ok ? '已复制乔哈里 AI 精读密文' : '复制失败，请重试');
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn--sm btn--ghost',
+          text: '下载 .md',
+          onclick: () => {
+            downloadText(`human-atlas-johari-prompt-${Date.now()}.md`, getJohariPrompt(), 'text/markdown;charset=utf-8');
+            toast('乔哈里密文已下载');
+          },
+        }),
+      ]),
+    ]));
+    board.appendChild(createByokPanel({
+      scope: 'johari',
+      id: 'johari-byok-panel',
+      collapsed: true,
+      titlePrefix: '浏览器直连 AI 深谈 · 乔哈里盲盒',
+      downloadPrefix: 'human-atlas-johari-ai',
+      getPrompt: getJohariPrompt,
+    }));
+
     // 多好友情境面具分歧榜
     if (agg.count >= 2 && agg.divergences.length) {
       const divBox = el('div', { class: 'johari-div' });
@@ -411,6 +540,10 @@ function buildJohariInbox(state, DATA) {
   }
 
   paint();
+  sec._paint = (nextKey) => {
+    if (nextKey) activeKey = nextKey;
+    paint();
+  };
   return sec;
 }
 
@@ -469,7 +602,8 @@ function summaryForSelf(res, fromName) {
   return parts.join('');
 }
 
-function renderJohariGuest(wrap, dec, DATA) {
+export function renderJohariGuest(wrap, dec, DATA, opts = {}) {
+  const e2eeRoom = opts?.e2eeRoom || null;
   const name = dec.nickname || '这位朋友';
   const picks = {};
   let submitted = false;
@@ -534,7 +668,7 @@ function renderJohariGuest(wrap, dec, DATA) {
       const guesses = JOHARI_DIMS
         .filter((d) => picks[d] !== undefined)
         .map((d) => ({ dim: d, pick: picks[d] }));
-      showQuadrants(resultBox, dec, guesses, DATA, name, guestNameInput.value.trim());
+      showQuadrants(resultBox, dec, guesses, DATA, name, guestNameInput.value.trim(), e2eeRoom);
       submitBtn.disabled = true;
       submitBtn.textContent = '已完成';
       resultBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -557,7 +691,7 @@ function renderJohariGuest(wrap, dec, DATA) {
   checkReady();
 }
 
-function showQuadrants(box, dec, guesses, DATA, name, guestName = '') {
+function showQuadrants(box, dec, guesses, DATA, name, guestName = '', e2eeRoom = null) {
   box.innerHTML = '';
   const res = johariResult(dec.scores, guesses);
 
@@ -574,6 +708,65 @@ function showQuadrants(box, dec, guesses, DATA, name, guestName = '') {
     Object.fromEntries([...res.open, ...res.blind, ...res.facade, ...res.unknown].map((r) => [r.dim, r.friend])),
     guestName || name,
   );
+
+  // HA-12 · 若从 E2EE 盲盒房间进入，提供「加密投递回房间」与「复制加密回执 HA4E1-」
+  if (e2eeRoom) {
+    const e2eeStatus = el('span', { class: 'e2ee-room__status', text: '' });
+    const e2eeSealOut = el('div', { class: 'code-box', style: { display: 'none', marginTop: '10px' } });
+    const sendEncBtn = el('button', {
+      type: 'button',
+      class: 'btn btn--solid',
+      id: 'e2ee-send-johari-reply',
+      text: e2eeRoom.transport === 'offline-seal' ? '复制加密回执 HA4E1-' : '加密投递回盲盒房间',
+      onclick: async () => {
+        try {
+          const r = await submitEncryptedJohariReply(e2eeRoom, { backCode, guestName });
+          if (!r.ok) {
+            e2eeStatus.textContent = `投递失败：${r.error || r.reason || '未知错误'}`;
+            return;
+          }
+          if (r.offline) {
+            e2eeSealOut.style.display = 'block';
+            e2eeSealOut.textContent = r.seal;
+            await copyText(r.seal);
+            e2eeStatus.textContent = '已生成并复制 HA4E1- 加密回执，发回给发起人拆封。';
+            toast('已复制加密回执 HA4E1-');
+            return;
+          }
+          sendEncBtn.disabled = true;
+          sendEncBtn.textContent = '已加密投递 ✓';
+          e2eeStatus.textContent = '已通过 AES-256-GCM 加密投递回盲盒房间（中继无法读取结果）。';
+          toast('已加密投递回盲盒房间');
+        } catch (err) {
+          e2eeStatus.textContent = `加密投递失败：${err?.message || '未知错误'}`;
+        }
+      },
+    });
+    const copySealBtn = el('button', {
+      type: 'button',
+      class: 'btn btn--ghost',
+      text: '复制加密回执 HA4E1-',
+      onclick: async () => {
+        try {
+          const r = await submitEncryptedJohariReply({ ...e2eeRoom, transport: 'offline-seal' }, { backCode, guestName });
+          e2eeSealOut.style.display = 'block';
+          e2eeSealOut.textContent = r.seal;
+          await copyText(r.seal);
+          toast('已复制加密回执 HA4E1-');
+        } catch (err) {
+          toast(err?.message || '生成封签失败');
+        }
+      },
+    });
+    box.appendChild(el('div', { class: 'e2ee-join-banner', style: { marginTop: '14px' } }, [
+      el('div', { class: 'e2ee-room__acts' }, [
+        sendEncBtn,
+        e2eeRoom.transport !== 'offline-seal' ? copySealBtn : null,
+        e2eeStatus,
+      ]),
+      e2eeSealOut,
+    ]));
+  }
 
   box.appendChild(el('div', { class: 'express-actions' }, [
     el('button', {
@@ -743,13 +936,25 @@ export function renderSquad(root, ctx) {
   function paintPeers() {
     peerChips.innerHTML = '';
     const peers = loadSavedPeers();
-    if (!peers.length) {
+    const otherProfiles = listProfiles().filter((p) => !p.active && p.dimCount > 0);
+    if (!peers.length && !otherProfiles.length) {
       peerChips.appendChild(el('span', {
         class: 'peer-book__empty',
         text: '关系簿暂无收藏成员；生成群像前可点右侧按钮把已填成员一键收藏。',
       }));
       return;
     }
+    otherProfiles.forEach((p) => {
+      peerChips.appendChild(el('button', {
+        type: 'button',
+        class: 'peer-chip peer-chip__pick peer-chip--local',
+        text: `+ 本机 · ${p.label}`,
+        onclick: () => {
+          const sum = loadProfileSummary(p.id);
+          fillCodeIntoSlot(encodeSoulCode(sum.state, DATA.dimOrder), p.label);
+        },
+      }));
+    });
     peers.forEach((p) => {
       peerChips.appendChild(el('button', {
         type: 'button',
@@ -789,6 +994,24 @@ export function renderSquad(root, ctx) {
   paintPeers();
   box.appendChild(peerBar);
 
+  const sqQrIn = el('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  const sqQrBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--sm btn--ghost',
+    style: { display: 'none' },
+    text: '识图导码',
+    onclick: () => sqQrIn.click(),
+  });
+  sqQrIn.addEventListener('change', async () => {
+    const f = sqQrIn.files?.[0];
+    sqQrIn.value = '';
+    if (!f) return;
+    const r = await decodeQrFromImageFile(f);
+    if (!r.ok) { toast(r.error || '未识别到清晰二维码'); return; }
+    fillCodeIntoSlot(r.code, '扫码成员');
+  });
+  canScanQrImage().then((ok) => { if (ok) sqQrBtn.style.display = ''; });
+
   box.appendChild(el('div', { class: 'express-actions' }, [
     el('button', {
       class: 'btn btn--sm',
@@ -799,6 +1022,8 @@ export function renderSquad(root, ctx) {
         addSlot(rows.length);
       },
     }),
+    sqQrBtn,
+    sqQrIn,
     el('button', {
       class: 'btn btn--solid',
       type: 'button',
@@ -820,22 +1045,48 @@ export function renderSquad(root, ctx) {
       members.push({
         name: r.nameInput.value.trim() || dec.state.nickname || `成员 ${members.length + 1}`,
         state: dec.state,
+        code: raw.replace(/\s+/g, ''),
       });
     }
 
     if (members.length < 3) { toast('至少需要 3 份有效存档码'); return; }
 
     resultBox.innerHTML = '';
-    renderSquadResult(resultBox, members, DATA);
+    renderSquadResult(resultBox, members, DATA, {
+      go: ctx.go,
+      onAddPeer: (peer) => {
+        fillCodeIntoSlot(peer.code, peer.name);
+        build();
+      },
+    });
     resultBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 
-function renderSquadResult(box, members, DATA) {
+const SQUAD_RADAR_DIMS = [
+  ['big5_order', '秩序'],
+  ['big5_open', '开放'],
+  ['big5_assert', '表达'],
+  ['big5_compassion', '共情'],
+  ['cog_global', '全局'],
+  ['cog_logic', '逻辑'],
+  ['mot_autonomy', '自主'],
+  ['time_future', '长远'],
+];
+
+function renderSquadResult(box, members, DATA, { go = null, onAddPeer = null } = {}) {
   const roles = assignRoles(members, DATA);
   const aff = affinityMatrix(members, DATA);
   const cov = coverage(members, DATA);
   const charter = squadCharter(members, roles, cov.gaps);
+  const patch = suggestSquadPatch(
+    members,
+    roles,
+    cov,
+    DATA,
+    loadSavedPeers(),
+    members.map((m) => m.code).filter(Boolean),
+  );
 
   /* ---- 群像星图专属战报 PNG ---- */
   const exportSquadPng = async (theme, btn, idle) => {
@@ -872,6 +1123,13 @@ function renderSquadResult(box, members, DATA) {
       text: '群像战报 · 黑金版',
       onclick: (e) => exportSquadPng('dark', e.currentTarget, '群像战报 · 黑金版'),
     }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      id: 'squad-print-btn',
+      text: '打印 / 导出 A4 PDF',
+      onclick: () => setTimeout(() => window.print(), 150),
+    }),
   ]));
 
   /* ---- 生态位 ---- */
@@ -888,9 +1146,9 @@ function renderSquadResult(box, members, DATA) {
   });
   box.appendChild(roleGrid);
 
-  /* ---- 缘分矩阵 ---- */
+  /* ---- 缘分矩阵（支持点击单元格穿透双人速览） ---- */
   if (aff.pairs.length) {
-    box.appendChild(socialHead('02', '缘分热力矩阵', '数值为双人契合度，深色代表更合拍'));
+    box.appendChild(socialHead('02', '缘分热力矩阵', '点击任意非对角单元格展开双人速览与完整合盘入口'));
     const table = el('table', { class: 'affinity' });
     const thead = el('thead');
     const hr = el('tr');
@@ -899,6 +1157,52 @@ function renderSquadResult(box, members, DATA) {
     thead.appendChild(hr);
     table.appendChild(thead);
 
+    const pairDrawer = el('div', { class: 'squad-pair-drawer', id: 'squad-pair-drawer', style: { display: 'none' } });
+    const openPairPeek = (i, j) => {
+      const mA = members[i];
+      const mB = members[j];
+      const res = compareStates(mA.state, mB.state, DATA);
+      pairDrawer.innerHTML = '';
+      pairDrawer.style.display = 'block';
+      if (!res.ok) {
+        pairDrawer.appendChild(el('p', { class: 'sandbox__hint', text: res.reason || '可比维度不足，无法展开速览。' }));
+        return;
+      }
+      const eco = scoreAllEcologies(mA.state, mB.state, res.dims, { a: mA.state.maskIndex, b: mB.state.maskIndex });
+      const topEcos = (eco.list || []).slice(0, 2);
+      const topCol = (res.collisions || [])[0] || null;
+      pairDrawer.appendChild(el('div', { class: 'squad-pair-drawer__top' }, [
+        el('div', {}, [
+          el('b', { text: `${mA.name} × ${mB.name}` }),
+          el('span', { class: 'squad-pair-drawer__grade', text: `${res.grade?.name || ''} · ${Number.isFinite(res.overall) ? `${Math.round(res.overall)} 分` : '—'}` }),
+        ]),
+        el('button', {
+          type: 'button',
+          class: 'btn btn--xs btn--solid',
+          text: '在双人对比室展开完整合盘 →',
+          onclick: () => {
+            const cA = mA.code || encodeSoulCode(mA.state, DATA.dimOrder);
+            const cB = mB.code || encodeSoulCode(mB.state, DATA.dimOrder);
+            savePendingComparePair(cA, cB, mA.name, mB.name);
+            if (typeof go === 'function') go('#/compare');
+            else location.hash = '#/compare';
+          },
+        }),
+      ]));
+      if (topEcos.length) {
+        pairDrawer.appendChild(el('div', { class: 'squad-pair-drawer__ecos' }, topEcos.map((e) => el('span', {
+          class: 'chip',
+          text: `${e.name} ${Math.round(e.value)}`,
+        }))));
+      }
+      if (topCol) {
+        pairDrawer.appendChild(el('p', {
+          class: 'squad-pair-drawer__warn',
+          text: `⚠ 头号碰撞预警：${topCol.title} — ${topCol.guide || topCol.text}`,
+        }));
+      }
+    };
+
     const tbody = el('tbody');
     members.forEach((m, i) => {
       const tr = el('tr');
@@ -906,10 +1210,19 @@ function renderSquadResult(box, members, DATA) {
       members.forEach((_, j) => {
         const v = aff.matrix[i][j];
         const td = el('td');
-        if (Number.isFinite(v)) {
-          td.textContent = String(Math.round(v));
+        if (i !== j && Number.isFinite(v)) {
+          const btn = el('button', {
+            type: 'button',
+            class: 'aff-cell-btn',
+            dataset: { pair: `${i}-${j}` },
+            text: String(Math.round(v)),
+            onclick: () => openPairPeek(i, j),
+          });
           td.style.background = `color-mix(in srgb, var(--gold) ${Math.round((v - 30) * 0.9)}%, transparent)`;
-          if (i === j) td.style.opacity = '0.35';
+          td.appendChild(btn);
+        } else if (Number.isFinite(v)) {
+          td.textContent = String(Math.round(v));
+          td.style.opacity = '0.35';
         } else {
           td.textContent = '—';
         }
@@ -919,6 +1232,7 @@ function renderSquadResult(box, members, DATA) {
     });
     table.appendChild(tbody);
     box.appendChild(table);
+    box.appendChild(pairDrawer);
 
     if (aff.best) {
       box.appendChild(el('p', {
@@ -929,8 +1243,47 @@ function renderSquadResult(box, members, DATA) {
     }
   }
 
-  /* ---- 覆盖与短板 ---- */
-  box.appendChild(socialHead('03', '群体覆盖与共同短板', '这条轴有没有人在 60 分以上'));
+  /* ---- 覆盖与短板 + HA-4 群体能力包络雷达（启用 radarSvg） ---- */
+  box.appendChild(socialHead('03', '群体覆盖与共同短板', '实线为团队最高值包络（天花板），虚线为团队均值，60 分线为安全覆盖线'));
+
+  const cs = getComputedStyle(document.documentElement);
+  const gCol = (k) => cs.getPropertyValue(k).trim();
+  const radarAxes = SQUAD_RADAR_DIMS
+    .map(([id, label]) => {
+      const vals = members.map((m) => m.state.computedScores?.[id]).filter(Number.isFinite);
+      if (!vals.length) return null;
+      const maxV = Math.max(...vals);
+      const meanV = vals.reduce((a, b) => a + b, 0) / vals.length;
+      return { id, label, value: round(maxV, 1), mean: round(meanV, 1) };
+    })
+    .filter(Boolean);
+
+  if (radarAxes.length >= 3) {
+    const rCard = el('div', { class: 'chart-card squad-radar', id: 'squad-radar', style: { marginBottom: '18px' } });
+    const rBody = el('div', { class: 'chart-card__body' });
+    rBody.appendChild(radarSvg(radarAxes, {
+      width: 520,
+      colorText: gCol('--text-primary'),
+      colorMuted: gCol('--text-tertiary'),
+      colorBorder: gCol('--border'),
+      bg: gCol('--bg-card'),
+      ariaLabel: '小队能力包络雷达',
+      series: [
+        { name: '60 分安全覆盖线', values: radarAxes.map(() => 60), color: gCol('--border-strong') || '#999', dashed: true, fill: false, width: 1 },
+        { name: '小队均值轮廓', values: radarAxes.map((a) => a.mean), color: gCol('--vol5') || '#345075', dashed: true, fillOpacity: 0.05, width: 1.4 },
+        { name: '小队最高值包络', values: radarAxes.map((a) => a.value), color: gCol('--gold') || '#9a7b45', fillOpacity: 0.14, width: 2 },
+      ],
+      showValues: true,
+      labelSize: 11,
+    }));
+    rBody.appendChild(el('div', { class: 'chart-legend' }, [
+      el('span', { style: { color: gCol('--gold') }, html: '<i></i>最高值包络' }),
+      el('span', { style: { color: gCol('--vol5') }, html: '<i class="dash"></i>小队均值' }),
+      el('span', { style: { color: gCol('--text-tertiary') }, html: '<i class="dash"></i>60 安全线' }),
+    ]));
+    rCard.appendChild(rBody);
+    box.appendChild(rCard);
+  }
 
   const covList = el('div', { class: 'squad-cov' });
   cov.rows.forEach((r) => {
@@ -943,6 +1296,60 @@ function renderSquadResult(box, members, DATA) {
   });
   box.appendChild(covList);
 
+  /* ---- HA-4 · 缺口补位蓝图 ---- */
+  if (patch.targetDims.length || patch.missingRoles.length || patch.peerRecommendations.length) {
+    const patchCard = el('div', { class: 'squad-patch', id: 'squad-patch' });
+    patchCard.appendChild(el('div', { class: 'squad-patch__head' }, [
+      el('b', { text: '缺口补位蓝图（Gap-Filler Blueprint）' }),
+      el('span', {
+        class: 'sandbox__hint',
+        text: cov.gaps.length
+          ? `当前存在 ${cov.gaps.length} 项共同短板${patch.missingRoles.length ? ` · 空缺 ${patch.missingRoles.length} 个生态位角色` : ''}`
+          : '15 轴均已达标，以下为最值得继续加固的相对薄弱带',
+      }),
+    ]));
+    if (patch.targetDims.length) {
+      patchCard.appendChild(el('div', { class: 'squad-patch__dims' }, [
+        el('span', { class: 'squad-patch__lbl', text: '优先补强维度：' }),
+        ...patch.targetDims.map((t) => el('span', { class: 'chip', text: `${t.name}（最高 ${t.max}）` })),
+      ]));
+    }
+    if (patch.idealArchetypes.length) {
+      patchCard.appendChild(el('div', { class: 'squad-patch__archs' }, [
+        el('span', { class: 'squad-patch__lbl', text: '理想补位原型：' }),
+        ...patch.idealArchetypes.map((a) => el('span', {
+          class: 'squad-patch__arch',
+          text: `${a.name}${a.psych_tag ? ` · ${a.psych_tag}` : ''}`,
+        })),
+      ]));
+    }
+    if (patch.peerRecommendations.length) {
+      const recList = el('div', { class: 'squad-patch__peers' });
+      patch.peerRecommendations.forEach((pr) => {
+        recList.appendChild(el('div', { class: 'squad-patch__peer' }, [
+          el('div', {}, [
+            el('b', { text: `建议邀请「${pr.name}」（${pr.relation}）` }),
+            el('p', {
+              text: pr.reduced > 0
+                ? `加入后共同短板将从 ${pr.gapsBefore} 项降至 ${pr.gapsAfter} 项${pr.filledDims.length ? `（可补齐：${pr.filledDims.join('、')}）` : ''}`
+                : `可显著抬高小队薄弱维度天花板（+${pr.lift}）`,
+            }),
+          ]),
+          members.length < 6 && onAddPeer
+            ? el('button', {
+              type: 'button',
+              class: 'btn btn--xs btn--solid',
+              text: '+ 入队试算',
+              onclick: () => onAddPeer(pr),
+            })
+            : null,
+        ]));
+      });
+      patchCard.appendChild(recList);
+    }
+    box.appendChild(patchCard);
+  }
+
   /* ---- 公约 ---- */
   box.appendChild(socialHead('04', '小队相处公约', '从角色与缺口自动提炼'));
   const list = el('div', { class: 'squad-charter' });
@@ -954,14 +1361,15 @@ function renderSquadResult(box, members, DATA) {
   });
   box.appendChild(list);
 
-  /* ---- 小队 AI 深度精读密文（含刻度防误读 SCALE_GUARD） ---- */
-  const getSquadPrompt = () => buildSquadPrompt({
+  /* ---- 小队 AI 深度精读密文 + HA-4 通用 BYOK 深谈 ---- */
+  const getSquadPrompt = (extra = {}) => buildSquadPrompt({
     members,
     roles,
     roleMetaFn: roleMeta,
     aff,
     cov,
     charter,
+    focusQuestion: extra.focusQuestion || '',
   });
   box.appendChild(el('div', { class: 'ai-prompt-bar', id: 'squad-ai-prompt' }, [
     el('div', {}, [
@@ -989,4 +1397,12 @@ function renderSquadResult(box, members, DATA) {
       }),
     ]),
   ]));
+  box.appendChild(createByokPanel({
+    scope: 'squad',
+    id: 'squad-byok-panel',
+    collapsed: true,
+    titlePrefix: '浏览器直连 AI 深谈 · 群像星图',
+    downloadPrefix: 'human-atlas-squad-ai',
+    getPrompt: getSquadPrompt,
+  }));
 }

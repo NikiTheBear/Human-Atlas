@@ -5,14 +5,47 @@
    · timelineSection   时间胶囊（双层对照 + 变化 Top 5）
    ============================================================ */
 
-import { el, round, toast, formatDateShort } from '../core/utils.js';
+import { el, round, toast, copyText, formatDateShort } from '../core/utils.js';
 import { radarSvg } from '../viz/radarSvg.js';
+import { timelineCurveSvg } from '../viz/timelineCurveSvg.js';
 import { telemetryScatterSvg } from '../viz/telemetryScatterSvg.js';
 import {
   pressureSandbox, stageOf, ENERGY_STAGES, innerParliament, timelineDiff,
+  simulateStressImpact, PARLIAMENT_PAIRS,
 } from '../core/lab.js';
-import { extractTelemetryScatter, extractMirrorPairs } from '../core/dossierCore.js';
-import { decodeSoulCode, initialSnapshotOf } from '../core/storage.js';
+import {
+  extractTelemetryScatter, extractMirrorPairs, buildCapsulePrompt,
+} from '../core/dossierCore.js';
+import {
+  decodeSoulCode, loadMeta, saveTimelineSnapshot, importCodeToTimeline,
+  removeTimelineSnapshot, loadExperiments, upsertExperiment,
+} from '../core/storage.js';
+import { downloadCapsulePoster } from './Exporter.js';
+
+/**
+ * 全局统一「+ 收入实验本」胶囊按钮（防重复、不触发父卡翻转）。
+ */
+export function makeExperimentBtn({ source = '报告', title = '', tip = '', onChanged = null } = {}) {
+  const cleanTip = String(tip || '').trim();
+  const isSaved = () => loadExperiments().some((x) => x && String(x.tip || '').trim() === cleanTip);
+  const btn = el('button', {
+    type: 'button',
+    class: `exp-add-btn${isSaved() ? ' is-saved' : ''}`,
+    text: isSaved() ? '✓ 已在实验本' : '+ 收入实验本',
+    onclick: (e) => {
+      e.stopPropagation();
+      if (!cleanTip) return;
+      const r = upsertExperiment({ source, title: title || source, tip: cleanTip });
+      if (!r.ok) { toast(r.error || '添加失败'); return; }
+      btn.classList.add('is-saved');
+      btn.textContent = '✓ 已在实验本';
+      toast(r.duplicate ? '该处方已在实验本中' : '已收入 30 天炼金实验本');
+      onChanged?.();
+      window.dispatchEvent(new CustomEvent('ha:experiments-updated'));
+    },
+  });
+  return btn;
+}
 
 /* ------------------------------------------------------------
    小工具
@@ -55,7 +88,7 @@ function pickAxes(scores, max = 8) {
    1 · 压力变形沙盒
    ============================================================ */
 
-export function sandboxSection({ scores, colors }) {
+export function sandboxSection({ scores, colors, DATA = null, completedVolumes = [], mask = null }) {
   const axes = pickAxes(scores);
   if (axes.length < 3) return null;
 
@@ -115,8 +148,80 @@ export function sandboxSection({ scores, colors }) {
   const deltaList = el('div', { class: 'sandbox__delta' });
   stageBox.appendChild(deltaList);
 
+  const chainBox = el('div', { class: 'sandbox__chain', id: 'sandbox-chain' });
+  stageBox.appendChild(chainBox);
+
   /* ---- 渲染 ---- */
-  function render(energy) {
+  let chainTimer = 0;
+
+  function renderChain(energy) {
+    chainBox.innerHTML = '';
+    const impact = simulateStressImpact(scores, energy, DATA || {}, {
+      completedVolumes,
+      mask: typeof mask === 'number' ? mask : mask?.value ?? null,
+    });
+    const isBase = Math.abs(energy - 50) < 0.5;
+    const isLow = energy < 50;
+
+    const leftCol = el('div', { class: 'sandbox-chain__col' });
+    leftCol.appendChild(el('div', { class: 'sandbox-chain__h', text: '新亮灯 / 消退的跨卷规则' }));
+    if (completedVolumes.length < 3) {
+      leftCol.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: '完成 3 卷后解锁跨卷规则联动，当前仅展示议会与维度位移。',
+      }));
+    } else if (isBase || (!impact.addedRules.length && !impact.clearedRules.length)) {
+      leftCol.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: isBase ? '常态 50 基准下无新增变化，向左右拖动滑杆触发连锁推演。' : '当前电量未引起跨卷规则阈值翻转。',
+      }));
+    } else {
+      impact.addedRules.slice(0, 4).forEach((r) => {
+        leftCol.appendChild(el('div', { class: 'sandbox-chain__item is-added' }, [
+          el('span', { class: 'sandbox-chain__badge', text: isLow ? '耗竭激活' : '充沛激活' }),
+          el('b', { text: r.title }),
+          el('span', { class: 'sandbox-chain__tag', text: r.tag || '' }),
+        ]));
+      });
+      impact.clearedRules.slice(0, 4).forEach((r) => {
+        leftCol.appendChild(el('div', { class: 'sandbox-chain__item is-cleared' }, [
+          el('span', { class: 'sandbox-chain__badge', text: isLow ? '低电消退' : '充沛消解' }),
+          el('b', { text: r.title }),
+          el('span', { class: 'sandbox-chain__tag', text: r.tag || '' }),
+        ]));
+      });
+    }
+
+    const rightCol = el('div', { class: 'sandbox-chain__col' });
+    rightCol.appendChild(el('div', { class: 'sandbox-chain__h', text: '议会张力迁移' }));
+    if (isBase || !impact.addedParliament.length) {
+      rightCol.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: isBase ? '暂无新增议会席位突破阈值。' : '当前电量下未触发新的内在议会争吵席位。',
+      }));
+    } else {
+      impact.addedParliament.slice(0, 3).forEach((p) => {
+        const det = el('details', { class: 'sandbox-parl-item' }, [
+          el('summary', {}, [
+            el('span', { class: 'sandbox-chain__badge is-warn', text: '新爆表' }),
+            el('b', { text: p.title }),
+            el('span', { class: 'sandbox-chain__tag', text: `张力 ${p.intensity}` }),
+          ]),
+          el('div', { class: 'sandbox-parl-item__body' }, [
+            el('p', { text: `A（${p.aScore}）：${p.voiceA}` }),
+            el('p', { text: `B（${p.bScore}）：${p.voiceB}` }),
+            el('p', { class: 'sandbox-parl-item__tip', text: `处方：${p.tip}` }),
+          ]),
+        ]);
+        rightCol.appendChild(det);
+      });
+    }
+
+    chainBox.appendChild(el('div', { class: 'sandbox-chain__title', text: '电量引发的结构连锁反应' }));
+    chainBox.appendChild(el('div', { class: 'sandbox-chain__grid' }, [leftCol, rightCol]));
+  }
+
+  function render(energy, immediateChain = false) {
     const sim = pressureSandbox(scores, energy);
     const stage = stageOf(energy);
 
@@ -196,6 +301,10 @@ export function sandboxSection({ scores, colors }) {
       });
       stageBox.appendChild(w);
     }
+
+    clearTimeout(chainTimer);
+    if (immediateChain) renderChain(energy);
+    else chainTimer = setTimeout(() => renderChain(energy), 60);
   }
 
   input.addEventListener('input', () => render(Number(input.value)));
@@ -213,13 +322,13 @@ export function sandboxSection({ scores, colors }) {
       text: label,
       onclick: () => {
         input.value = String(v);
-        render(v);
+        render(v, true);
       },
     }));
   });
   stageBox.appendChild(presets);
 
-  render(Number(input.value));
+  render(Number(input.value), true);
   return sec;
 }
 
@@ -227,9 +336,51 @@ export function sandboxSection({ scores, colors }) {
    2 · 内在议会
    ============================================================ */
 
+function buildParliamentCard(p, idx, isBorderline = false) {
+  const card = el('div', { class: `parliament${isBorderline ? ' is-borderline' : ''}` });
+
+  card.appendChild(el('div', { class: 'parliament__top' }, [
+    el('span', { class: 'parliament__no', text: isBorderline ? '边缘' : String(idx + 1).padStart(2, '0') }),
+    el('h3', { text: p.title }),
+    el('span', { class: 'parliament__intensity', text: isBorderline ? `潜伏张力 ${p.intensity}` : `张力 ${p.intensity}` }),
+  ]));
+
+  const voices = el('div', { class: 'parliament__voices' });
+  voices.appendChild(el('div', { class: 'voice voice--a' }, [
+    el('div', { class: 'voice__head' }, [
+      el('span', { class: 'voice__dot' }),
+      el('span', { class: 'voice__score', text: String(p.aScore) }),
+    ]),
+    el('p', { class: 'voice__text', text: p.voiceA }),
+  ]));
+  voices.appendChild(el('div', { class: 'voice voice--b' }, [
+    el('div', { class: 'voice__head' }, [
+      el('span', { class: 'voice__dot' }),
+      el('span', { class: 'voice__score', text: String(p.bScore) }),
+    ]),
+    el('p', { class: 'voice__text', text: p.voiceB }),
+  ]));
+  card.appendChild(voices);
+
+  card.appendChild(el('div', { class: 'parliament__verdict' }, [
+    el('b', { text: '议会调解' }),
+    el('p', { text: p.verdict }),
+  ]));
+
+  card.appendChild(el('div', { class: 'parliament__tip' }, [
+    el('div', { class: 'parliament__tip-head' }, [
+      el('b', { text: '可执行' }),
+      makeExperimentBtn({ source: '内在议会', title: p.title, tip: p.tip }),
+    ]),
+    el('p', { text: p.tip }),
+  ]));
+  return card;
+}
+
 export function parliamentSection({ scores }) {
-  const pairs = innerParliament(scores, 3);
-  if (!pairs.length) return null;
+  const allTriggered = innerParliament(scores, PARLIAMENT_PAIRS.length, { includeBorderline: false });
+  const borderline = allTriggered.borderline || [];
+  if (!allTriggered.length) return null;
 
   const sec = el('section', { class: 'rsec', id: 'r-parliament' });
 
@@ -240,47 +391,37 @@ export function parliamentSection({ scores }) {
     text: '下面每一组，都是你身上两股同时为真的力量。它们不是你不够坚定，是两件事对你都很重要。',
   }));
 
-  pairs.forEach((p, idx) => {
-    const card = el('div', { class: 'parliament' });
-
-    card.appendChild(el('div', { class: 'parliament__top' }, [
-      el('span', { class: 'parliament__no', text: `0${idx + 1}` }),
-      el('h3', { text: p.title }),
-      el('span', { class: 'parliament__intensity', text: `张力 ${p.intensity}` }),
-    ]));
-
-    const voices = el('div', { class: 'parliament__voices' });
-
-    voices.appendChild(el('div', { class: 'voice voice--a' }, [
-      el('div', { class: 'voice__head' }, [
-        el('span', { class: 'voice__dot' }),
-        el('span', { class: 'voice__score', text: String(p.aScore) }),
-      ]),
-      el('p', { class: 'voice__text', text: p.voiceA }),
-    ]));
-
-    voices.appendChild(el('div', { class: 'voice voice--b' }, [
-      el('div', { class: 'voice__head' }, [
-        el('span', { class: 'voice__dot' }),
-        el('span', { class: 'voice__score', text: String(p.bScore) }),
-      ]),
-      el('p', { class: 'voice__text', text: p.voiceB }),
-    ]));
-
-    card.appendChild(voices);
-
-    card.appendChild(el('div', { class: 'parliament__verdict' }, [
-      el('b', { text: '议会调解' }),
-      el('p', { text: p.verdict }),
-    ]));
-
-    card.appendChild(el('div', { class: 'parliament__tip' }, [
-      el('b', { text: '可执行' }),
-      el('p', { text: p.tip }),
-    ]));
-
-    sec.appendChild(card);
+  allTriggered.slice(0, 3).forEach((p, idx) => {
+    sec.appendChild(buildParliamentCard(p, idx, false));
   });
+
+  const restTriggered = allTriggered.slice(3);
+  if (restTriggered.length || borderline.length) {
+    const moreWrap = el('div', { class: 'parliament-more', style: { display: 'none' } });
+    restTriggered.forEach((p, i) => moreWrap.appendChild(buildParliamentCard(p, i + 3, false)));
+    if (borderline.length) {
+      moreWrap.appendChild(el('div', {
+        class: 'parliament-more__label',
+        text: `边缘潜伏席位（双侧 ≥52 未达主阈值 · ${borderline.length} 席）`,
+      }));
+      borderline.forEach((p, i) => moreWrap.appendChild(buildParliamentCard(p, i, true)));
+    }
+    const labelClosed = restTriggered.length
+      ? `展开其余 ${restTriggered.length} 席已触发对话${borderline.length ? ` / ${borderline.length} 席边缘潜伏` : ''} ▾`
+      : `查看 ${borderline.length} 席边缘潜伏席位 ▾`;
+    const toggleBtn = el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost parliament-more__btn',
+      text: labelClosed,
+      onclick: () => {
+        const open = moreWrap.style.display === 'none';
+        moreWrap.style.display = open ? 'block' : 'none';
+        toggleBtn.textContent = open ? '收起其余议会席位 ▴' : labelClosed;
+      },
+    });
+    sec.appendChild(toggleBtn);
+    sec.appendChild(moreWrap);
+  }
 
   return sec;
 }
@@ -289,15 +430,141 @@ export function parliamentSection({ scores }) {
    3 · 时间胶囊
    ============================================================ */
 
-export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }) {
+function tlLightPct(sc = {}) {
+  const lightKeys = ['light_humanism', 'light_kant', 'light_faith', 'virtue_humility', 'virtue_charity', 'virtue_kindness', 'virtue_patience', 'virtue_temperance', 'virtue_diligence', 'virtue_chastity'];
+  const darkKeys = ['dark_mach', 'dark_narc', 'dark_psycho', 'sin_pride', 'sin_greed', 'sin_envy', 'sin_wrath', 'sin_sloth', 'sin_lust', 'sin_gluttony'];
+  const l = lightKeys.map((k) => sc[k]).filter(Number.isFinite);
+  const d = darkKeys.map((k) => sc[k]).filter(Number.isFinite);
+  if (!l.length || !d.length) return null;
+  const lm = l.reduce((a, b) => a + b, 0) / l.length;
+  const dm = d.reduce((a, b) => a + b, 0) / d.length;
+  return (lm + dm) > 0.5 ? round((lm / (lm + dm)) * 100, 1) : 50;
+}
+
+export function timelineSection({ state, scores, colors, dimMap, dimOrder = [], archetype = '', maskValue = null, nickname = '' }) {
   const sec = el('section', { class: 'rsec', id: 'r-timeline' });
 
-  sec.appendChild(labHead('07', '时间胶囊', '把过去的自己调出来，放在同一张图上'));
+  sec.appendChild(labHead('07', '时间胶囊', '主动封存多期快照，追踪你的演化折线与原型迁徙'));
 
-  /* 候选来源：1) 各卷的初印象快照 2) 手动粘贴的历史存档码 */
+  const order = dimOrder.length ? dimOrder : (state.__dimOrder || Object.keys(dimMap || {}));
+  const nowStamp = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  })();
+
+  const body = el('div', { class: 'timeline' });
+  const curveModes = [
+    { id: 'top5', label: '变化 Top 5 维度' },
+    { id: 'mask', label: '面具厚度 M 走势' },
+    { id: 'lightDark', label: '光暗能量比走势' },
+    { id: 'custom', label: '自定义关注轴' },
+  ];
+  let curveMode = 'top5';
+  let customDims = [];
+  let selectedIds = [];
+  let activeDiff = null;
+  let activePastNode = null;
+
+  /* ---------- 1. 主动封存此刻快照 ---------- */
+  const tagIn = el('input', {
+    class: 'field timeline__tag-in',
+    type: 'text',
+    maxlength: '16',
+    placeholder: '里程碑标签（如 换工作前 / 2026年中）',
+  });
+  const noteIn = el('input', {
+    class: 'field timeline__note-in',
+    type: 'text',
+    maxlength: '60',
+    placeholder: '可选一句自注（≤60 字）',
+  });
+  const sealCard = el('div', { class: 'timeline__seal', id: 'timeline-seal-card' }, [
+    el('div', { class: 'timeline__seal-head' }, [
+      el('b', { text: '封存此刻档案快照' }),
+      el('span', { class: 'sandbox__hint', text: '存入本机时光库（独立存储，最多 24 条）' }),
+    ]),
+    el('div', { class: 'timeline__seal-row' }, [
+      tagIn,
+      noteIn,
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--solid',
+        id: 'timeline-seal-btn',
+        text: '封存此刻快照',
+        onclick: () => {
+          const snapState = {
+            ...state,
+            computedScores: scores,
+            maskIndex: Number.isFinite(maskValue) ? maskValue : state.maskIndex,
+          };
+          const r = saveTimelineSnapshot(snapState, order, {
+            tag: tagIn.value.trim(),
+            note: noteIn.value.trim(),
+            archetype,
+          });
+          if (!r.ok) { toast(r.error || '封存失败'); return; }
+          tagIn.value = '';
+          noteIn.value = '';
+          selectedIds = [];
+          toast(`已封存时光节点「${r.entry.tag}」`);
+          paintLibrary();
+        },
+      }),
+    ]),
+  ]);
+  body.appendChild(sealCard);
+
+  /* ---------- 2. 粘贴历史 HA4- 码 ---------- */
+  const inputRow = el('div', { class: 'timeline__input' });
+  const ta = el('textarea', {
+    class: 'field field--code',
+    rows: '2',
+    placeholder: '粘贴一份历史 HA4- / HA3- 存档码（可直接对照或收进时光库）',
+  });
+  inputRow.appendChild(ta);
+  inputRow.appendChild(el('div', { class: 'timeline__input-acts' }, [
+    el('button', {
+      class: 'btn btn--sm btn--solid',
+      type: 'button',
+      text: '对照',
+      onclick: () => {
+        const raw = ta.value.trim();
+        if (!raw) { toast('先粘贴一份存档码'); return; }
+        const res = decodeSoulCode(raw, order);
+        if (!res.ok) { toast(res.error || '解码失败'); return; }
+        renderDiff({
+          tag: res.state.stamp || '历史存档',
+          stamp: res.state.stamp || '历史存档',
+          completedCount: (res.state.completedVolumes || []).length,
+          maskIndex: res.state.maskIndex,
+          archetype: '',
+          scores: res.state.computedScores,
+        });
+      },
+    }),
+    el('button', {
+      class: 'btn btn--sm btn--ghost',
+      type: 'button',
+      text: '收进时光库',
+      onclick: () => {
+        const raw = ta.value.trim();
+        if (!raw) { toast('先粘贴一份存档码'); return; }
+        const r = importCodeToTimeline(raw, order, { tag: tagIn.value.trim(), note: noteIn.value.trim() });
+        if (!r.ok) { toast(r.error || '导入失败'); return; }
+        ta.value = '';
+        tagIn.value = '';
+        noteIn.value = '';
+        selectedIds = [];
+        toast(r.updated ? `已更新时光节点「${r.entry.tag}」` : `已收进时光库「${r.entry.tag}」`);
+        paintLibrary();
+      },
+    }),
+  ]));
+  body.appendChild(inputRow);
+
+  /* 初印象快捷按钮 */
   const snaps = [];
-  const initial = state.initialSnapshot || {};
-  for (const [volId, snap] of Object.entries(initial)) {
+  for (const [volId, snap] of Object.entries(state.initialSnapshot || {})) {
     if (!snap?.scores) continue;
     const ts = Number(snap.sealedAt);
     const dateText = Number.isFinite(ts) && ts > 0 && !Number.isNaN(new Date(ts).getTime())
@@ -306,39 +573,11 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
     snaps.push({
       key: `snap:${volId}`,
       label: `${volId.toUpperCase()} 初印象 · ${dateText}`,
+      stamp: dateText,
       scores: snap.scores,
-      at: Number.isFinite(ts) ? ts : 0,
+      maskIndex: snap.maskIndex ?? null,
     });
   }
-
-  const body = el('div', { class: 'timeline' });
-
-  const status = el('p', { class: 'sandbox__hint', text: '' });
-  const resultBox = el('div', { class: 'timeline__result' });
-
-  const inputRow = el('div', { class: 'timeline__input' });
-  const ta = el('textarea', {
-    class: 'field field--code',
-    rows: '3',
-    placeholder: '粘贴一份历史 HA4- 存档码（可选）',
-  });
-  inputRow.appendChild(ta);
-  inputRow.appendChild(el('button', {
-    class: 'btn btn--sm btn--solid',
-    type: 'button',
-    text: '对照',
-    onclick: () => {
-      const raw = ta.value.trim();
-      if (!raw) { toast('先粘贴一份存档码'); return; }
-      const order = dimOrder.length ? dimOrder : (state.__dimOrder || []);
-      const res = decodeSoulCode(raw, order);
-      if (!res.ok) { toast(res.error || '解码失败'); return; }
-      renderDiff(res.state.computedScores, res.state.stamp || '历史存档');
-    },
-  }));
-  body.appendChild(inputRow);
-
-  /* 初印象快捷按钮 */
   if (snaps.length) {
     const chips = el('div', { class: 'timeline__chips' });
     snaps.slice(0, 4).forEach((s) => {
@@ -346,22 +585,226 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
         class: 'btn btn--sm btn--ghost',
         type: 'button',
         text: s.label,
-        onclick: () => renderDiff(s.scores, s.label),
+        onclick: () => renderDiff({
+          tag: s.label,
+          stamp: s.stamp,
+          completedCount: 1,
+          maskIndex: s.maskIndex,
+          archetype: '',
+          scores: s.scores,
+        }),
       }));
     });
     body.appendChild(chips);
-  } else {
-    body.appendChild(el('p', {
-      class: 'sandbox__hint',
-      text: '还没有初印象快照。每卷第一次完成时会自动封存一份，重测之后就能在这里对照。',
-    }));
   }
 
+  const libWrap = el('div', { class: 'timeline__lib' });
+  const curveWrap = el('div', { class: 'timeline__curve-wrap' });
+  const status = el('p', { class: 'sandbox__hint', text: '' });
+  const resultBox = el('div', { class: 'timeline__result' });
+
+  body.appendChild(libWrap);
+  body.appendChild(curveWrap);
   body.appendChild(status);
   body.appendChild(resultBox);
 
-  function renderDiff(pastScores, label) {
-    const diff = timelineDiff(pastScores, scores, dimMap);
+  const nowNode = {
+    id: '__now__',
+    tag: '此刻',
+    note: '当前实时档案',
+    stamp: nowStamp,
+    savedAt: Date.now() + 1000,
+    completedCount: (state.completedVolumes || []).length,
+    maskIndex: Number.isFinite(maskValue) ? maskValue : state.maskIndex,
+    archetype,
+    scores,
+  };
+
+  function allNodes() {
+    const archives = loadMeta().archives || [];
+    return [...archives, nowNode];
+  }
+
+  function ensureSelection(nodes) {
+    const validSet = new Set(nodes.map((n) => n.id));
+    selectedIds = selectedIds.filter((id) => validSet.has(id));
+    if (selectedIds.length < 2 && nodes.length >= 2) {
+      selectedIds = [nodes[0].id, '__now__'];
+    }
+  }
+
+  function paintCurve(nodes) {
+    curveWrap.innerHTML = '';
+    const picked = nodes.filter((n) => selectedIds.includes(n.id));
+    if (picked.length < 2) return;
+
+    const earliest = picked[0];
+    const latest = picked[picked.length - 1];
+    const diff = timelineDiff(earliest.scores, latest.scores, dimMap);
+
+    // 原型迁徙条
+    if (picked.some((n) => n.archetype)) {
+      const mig = el('div', { class: 'timeline__migration' }, [
+        el('span', { class: 'timeline__mig-label', text: '原型迁徙：' }),
+      ]);
+      picked.forEach((n, idx) => {
+        if (idx > 0) mig.appendChild(el('span', { class: 'timeline__arrow', text: '→' }));
+        mig.appendChild(el('span', {
+          class: 'timeline__mig-node',
+          text: `${n.stamp || n.tag} ${n.archetype || '（未记录）'}`,
+        }));
+      });
+      curveWrap.appendChild(mig);
+    }
+
+    // 视图切换
+    const tabRow = el('div', { class: 'timeline__curve-tabs' });
+    curveModes.forEach((m) => {
+      tabRow.appendChild(el('button', {
+        type: 'button',
+        class: `johari-rel-pill${curveMode === m.id ? ' is-on' : ''}`,
+        text: m.label,
+        onclick: () => {
+          curveMode = m.id;
+          paintCurve(allNodes());
+        },
+      }));
+    });
+    curveWrap.appendChild(tabRow);
+
+    if (curveMode === 'custom') {
+      const avail = diff.rows.slice(0, 16);
+      if (!customDims.length) customDims = diff.top5.slice(0, 3).map((r) => r.id);
+      const picker = el('div', { class: 'timeline__dim-picker' });
+      avail.forEach((r) => {
+        const on = customDims.includes(r.id);
+        picker.appendChild(el('button', {
+          type: 'button',
+          class: `timeline__dim-chip${on ? ' is-on' : ''}`,
+          text: r.name,
+          onclick: () => {
+            if (on) customDims = customDims.filter((x) => x !== r.id);
+            else if (customDims.length < 4) customDims = [...customDims, r.id];
+            else toast('最多同时叠加 4 条维度曲线');
+            paintCurve(allNodes());
+          },
+        }));
+      });
+      curveWrap.appendChild(picker);
+    }
+
+    const palette = [colors.gold, colors.sin, colors.virtue, '#345075', '#644a73'];
+    let series = [];
+    if (curveMode === 'mask') {
+      series = [{
+        id: 'mask',
+        name: '社会面具厚度 M',
+        color: colors.sin,
+        values: picked.map((n) => (Number.isFinite(n.maskIndex) ? n.maskIndex : null)),
+      }];
+    } else if (curveMode === 'lightDark') {
+      series = [{
+        id: 'light',
+        name: '光明能量占比 %',
+        color: colors.virtue,
+        values: picked.map((n) => tlLightPct(n.scores)),
+      }];
+    } else {
+      const targetIds = curveMode === 'custom' && customDims.length
+        ? customDims
+        : diff.top5.map((r) => r.id);
+      series = targetIds.slice(0, 5).map((id, i) => ({
+        id,
+        name: dimMap?.[id]?.name || id,
+        color: palette[i % palette.length],
+        values: picked.map((n) => (Number.isFinite(n.scores?.[id]) ? n.scores[id] : null)),
+      }));
+    }
+
+    curveWrap.appendChild(timelineCurveSvg(
+      picked.map((n) => ({ id: n.id, label: n.tag || n.stamp, sub: n.stamp })),
+      series,
+      {
+        width: 620,
+        height: 255,
+        colorText: colors.text,
+        colorMuted: colors.muted,
+        colorBorder: colors.border,
+        bg: colors.card,
+      },
+    ));
+  }
+
+  function paintLibrary() {
+    libWrap.innerHTML = '';
+    const nodes = allNodes();
+    const archives = nodes.filter((n) => n.id !== '__now__');
+    if (!archives.length) {
+      curveWrap.innerHTML = '';
+      libWrap.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: '时光库暂无历史节点。点击上方「封存此刻快照」或导入一条历史 HA4- 码即可开启多期演化曲线。',
+      }));
+      return;
+    }
+
+    ensureSelection(nodes);
+
+    const axis = el('div', { class: 'timeline__axis' });
+    nodes.forEach((n) => {
+      const isNow = n.id === '__now__';
+      const checked = selectedIds.includes(n.id);
+      const cb = el('input', { type: 'checkbox', checked });
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (selectedIds.length >= 6) {
+            cb.checked = false;
+            toast('最多同时勾选 6 个时间节点');
+            return;
+          }
+          selectedIds = [...selectedIds, n.id];
+        } else {
+          selectedIds = selectedIds.filter((x) => x !== n.id);
+        }
+        paintCurve(nodes);
+        const picked = nodes.filter((x) => selectedIds.includes(x.id));
+        if (picked.length >= 2) renderDiff(picked[0], picked[picked.length - 1]);
+      });
+
+      const chip = el('div', { class: `timeline__node${checked ? ' is-sel' : ''}${isNow ? ' is-now' : ''}` }, [
+        el('label', { class: 'timeline__node-lbl', title: n.note || n.stamp }, [
+          cb,
+          el('span', { class: 'timeline__node-tag', text: n.tag || n.stamp }),
+          el('small', { text: n.stamp }),
+        ]),
+        !isNow ? el('button', {
+          type: 'button',
+          class: 'timeline__node-del',
+          'aria-label': `删除快照 ${n.tag}`,
+          text: '×',
+          onclick: () => {
+            removeTimelineSnapshot(n.id);
+            selectedIds = selectedIds.filter((x) => x !== n.id);
+            toast(`已删除快照「${n.tag}」`);
+            paintLibrary();
+          },
+        }) : null,
+      ]);
+      axis.appendChild(chip);
+    });
+    libWrap.appendChild(axis);
+
+    paintCurve(nodes);
+    const picked = nodes.filter((x) => selectedIds.includes(x.id));
+    if (picked.length >= 2) renderDiff(picked[0], picked[picked.length - 1]);
+  }
+
+  function renderDiff(pastNode, endNode = nowNode) {
+    const pastScores = pastNode?.scores || {};
+    const endScores = endNode?.scores || scores;
+    const diff = timelineDiff(pastScores, endScores, dimMap);
+    activeDiff = diff;
+    activePastNode = pastNode;
     resultBox.innerHTML = '';
 
     if (!diff.rows.length) {
@@ -369,10 +812,10 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
       return;
     }
 
-    status.textContent = `对照：${label} · ${diff.rows.length} 个重叠维度`;
+    status.textContent = `精细对照：${pastNode.tag || pastNode.stamp} → ${endNode.tag || '此刻'} · ${diff.rows.length} 个重叠维度`;
 
     /* 双层雷达 */
-    const axes = pickAxes(scores, 8).filter((a) => Number.isFinite(pastScores[a.id]));
+    const axes = pickAxes(endScores, 8).filter((a) => Number.isFinite(pastScores[a.id]));
     if (axes.length >= 3) {
       const radarBox = el('div', { class: 'timeline__radar' });
       radarBox.appendChild(radarSvg(
@@ -385,7 +828,7 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
           bg: colors.card,
           series: [
             {
-              name: '过去',
+              name: pastNode.tag || '过去',
               values: axes.map((a) => pastScores[a.id]),
               color: colors.faint,
               dashed: true,
@@ -393,8 +836,8 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
               width: 1.1,
             },
             {
-              name: '此刻',
-              values: axes.map((a) => scores[a.id]),
+              name: endNode.tag || '此刻',
+              values: axes.map((a) => endScores[a.id]),
               color: colors.gold,
               fillOpacity: 0.13,
             },
@@ -419,10 +862,66 @@ export function timelineSection({ state, scores, colors, dimMap, dimOrder = [] }
       ]));
     });
     resultBox.appendChild(list);
-
     resultBox.appendChild(el('p', { class: 'timeline__verdict', text: diff.verdict }));
+
+    // 导出战报 PNG 与 capsule_pro AI 密文
+    const shareBar = el('div', { class: 'cmp-share-bar', id: 'timeline-share-bar' }, [
+      el('span', { class: 'cmp-share-bar__label', text: '跨期战报与 AI 精读：' }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--solid',
+        text: '象牙胶囊卡 PNG',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const fname = await downloadCapsulePoster({
+              nickname, past: activePastNode, now: endNode, diff: activeDiff,
+            }, { theme: 'light' });
+            toast(`已保存 ${fname}`);
+          } catch (err) {
+            console.error(err);
+            toast('战报导出失败');
+          }
+          btn.disabled = false;
+        },
+      }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost',
+        text: '黑金胶囊卡 PNG',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const fname = await downloadCapsulePoster({
+              nickname, past: activePastNode, now: endNode, diff: activeDiff,
+            }, { theme: 'dark' });
+            toast(`已保存 ${fname}`);
+          } catch (err) {
+            console.error(err);
+            toast('战报导出失败');
+          }
+          btn.disabled = false;
+        },
+      }),
+      el('button', {
+        type: 'button',
+        class: 'btn btn--sm btn--gold',
+        text: '复制时间胶囊 AI 密文',
+        onclick: async () => {
+          const prompt = buildCapsulePrompt({
+            past: activePastNode, now: endNode, diff: activeDiff, dimMap, nickname,
+          });
+          const ok = await copyText(prompt);
+          toast(ok ? '已复制时间胶囊 AI 精读密文' : '复制失败，请重试');
+        },
+      }),
+    ]);
+    resultBox.appendChild(shareBar);
   }
 
+  paintLibrary();
   sec.appendChild(body);
   return sec;
 }

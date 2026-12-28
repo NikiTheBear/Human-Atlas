@@ -8,6 +8,7 @@
    ============================================================ */
 
 import { clamp, round, mean } from './utils.js';
+import { decodeSoulCode } from './storage.js';
 import { compareStates } from './comparator.js';
 import { resolveEffectiveComputed } from './synthesizer.js';
 
@@ -280,4 +281,117 @@ export function squadCharter(members, roles, gaps) {
   }
 
   return lines;
+}
+
+/* ------------------------------------------------------------
+   5. 缺口补位蓝图（Gap-Filler Blueprint）
+   ------------------------------------------------------------ */
+
+/**
+ * 依据小队能力缺口与空缺生态位角色，推荐理想补位维度、最契合原型（Top 2），
+ * 并试算本地关系簿中尚未入队的好友谁能最大程度填补缺口。
+ */
+export function suggestSquadPatch(members = [], roles = [], cov = { rows: [], gaps: [] }, DATA = {}, savedPeers = [], existingCodes = []) {
+  const usedRoles = new Set((roles || []).map((r) => r.role).filter(Boolean));
+  const missingRoles = SQUAD_ROLES.filter((r) => !usedRoles.has(r.id));
+
+  const gaps = Array.isArray(cov?.gaps) ? cov.gaps : [];
+  const baseRows = gaps.length
+    ? [...gaps].sort((a, b) => a.max - b.max)
+    : [...(cov?.rows || [])].sort((a, b) => a.max - b.max);
+  const targetDims = baseRows.slice(0, 3).map((r) => ({
+    dim: r.dim,
+    name: r.name || DATA.dimMap?.[r.dim]?.name || r.dim,
+    max: r.max,
+    avg: r.avg,
+  }));
+
+  // 匹配最能补强目标维度的 2 个原型
+  const targetIds = new Set(targetDims.map((t) => t.dim));
+  const archList = DATA.archetypes?.archetypes || [];
+  const idealArchetypes = archList
+    .map((a) => {
+      let score = 0;
+      let hitCount = 0;
+      for (const [d, w] of Object.entries(a.weights || {})) {
+        if (targetIds.has(d) && w > 0) { score += w; hitCount += 1; }
+      }
+      if (hitCount === 0 && missingRoles.length) {
+        for (const mr of missingRoles) {
+          for (const [d, w] of Object.entries(mr.weights || {})) {
+            const aw = a.weights?.[d];
+            if (aw && w > 0 && aw > 0) score += Math.min(aw, w) * 0.35;
+          }
+        }
+      }
+      return {
+        id: a.id,
+        name: a.name,
+        latin: a.latin,
+        psych_tag: a.psych_tag || '',
+        hitCount,
+        score: round(score, 2),
+      };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => (b.score - a.score) || (b.hitCount - a.hitCount))
+    .slice(0, 2);
+
+  // 试算本地关系簿中未入队好友的补位增益
+  const codeSet = new Set((existingCodes || []).map((c) => String(c || '').replace(/\s+/g, '')));
+  const memberNames = new Set((members || []).map((m) => String(m.name || '').trim()));
+  const gapsBefore = gaps.length;
+  const peerRecommendations = [];
+
+  for (const peer of savedPeers || []) {
+    const cleanCode = String(peer?.code || '').replace(/\s+/g, '');
+    if (!cleanCode || codeSet.has(cleanCode)) continue;
+    const dec = decodeSoulCode(cleanCode, DATA.dimOrder || []);
+    if (!dec.ok) continue;
+    // 若无 existingCodes 传入，也尽量避免同昵称完全同分重复推荐
+    if (!codeSet.size && memberNames.has(String(peer.name || '').trim())) continue;
+
+    const candidate = {
+      name: peer.name || dec.state.nickname || '好友',
+      state: dec.state,
+    };
+    const nextCov = coverage([...members, candidate], DATA);
+    const gapsAfter = nextCov.gaps.length;
+    const reduced = Math.max(0, gapsBefore - gapsAfter);
+    const afterSet = new Set(nextCov.gaps.map((g) => g.dim));
+    const filledDims = gaps
+      .filter((g) => !afterSet.has(g.dim))
+      .map((g) => g.name || DATA.dimMap?.[g.dim]?.name || g.dim);
+
+    // 即便没降缺口数，若能显著拉高 targetDims 上限也记作 lift
+    let lift = 0;
+    for (const t of targetDims) {
+      const pv = dec.state.computedScores?.[t.dim];
+      if (Number.isFinite(pv) && pv > t.max) lift += (pv - t.max);
+    }
+
+    if (reduced > 0 || lift > 5) {
+      peerRecommendations.push({
+        id: peer.id,
+        name: peer.name || dec.state.nickname || '好友',
+        relation: peer.relation || '朋友',
+        code: cleanCode,
+        gapsBefore,
+        gapsAfter,
+        reduced,
+        filledDims,
+        lift: round(lift, 1),
+      });
+    }
+  }
+
+  peerRecommendations.sort((a, b) => (b.reduced - a.reduced) || (b.lift - a.lift));
+
+  return {
+    missingRoles,
+    targetDims,
+    idealArchetypes,
+    peerRecommendations: peerRecommendations.slice(0, 3),
+    gapsBefore,
+  };
 }

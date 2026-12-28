@@ -200,3 +200,8 @@ html[data-theme='dark'] {
     --ease-spring: linear;
   }
 }
+
+/* HA-8 · 舒朗大字号阅读舒适度（仅温和放大正文与题干，不撑破仪表与图谱） */
+html[data-font-scale='lg'] {
+  --ha-font-boost: 1.12;
+}

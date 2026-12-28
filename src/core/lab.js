@@ -10,6 +10,7 @@
    ============================================================ */
 
 import { clamp, round, mean } from './utils.js';
+import { matchCrossRules } from './synthesizer.js';
 
 /* ============================================================
    1 · 压力变形沙盒
@@ -321,30 +322,75 @@ export const PARLIAMENT_PAIRS = [
  * @param {Object} scores
  * @returns {Array} 命中的张力对，按两端平均分降序
  */
-export function innerParliament(scores, limit = 3) {
+export function innerParliament(scores, limit = 3, { includeBorderline = false } = {}) {
   const s = scores || {};
-  const out = [];
+  const triggered = [];
+  const borderline = [];
 
   for (const p of PARLIAMENT_PAIRS) {
     const av = s[p.a];
     const bv = s[p.b];
     if (!Number.isFinite(av) || !Number.isFinite(bv)) continue;
-    if (av < p.threshold || bv < p.threshold) continue;
 
     const intensity = round((av + bv) / 2, 1);
-    out.push({
+    const entry = {
       ...p,
       aScore: round(av, 0),
       bScore: round(bv, 0),
       intensity,
       /* 两端越接近，张力越大 */
       balance: round(100 - Math.abs(av - bv), 1),
-    });
+    };
+
+    if (av >= p.threshold && bv >= p.threshold) {
+      triggered.push(entry);
+    } else if (av >= 52 && bv >= 52) {
+      borderline.push({ ...entry, borderline: true });
+    }
   }
 
-  return out
-    .sort((x, y) => (y.intensity + y.balance * 0.4) - (x.intensity + x.balance * 0.4))
-    .slice(0, limit);
+  const cmp = (x, y) => (y.intensity + y.balance * 0.4) - (x.intensity + x.balance * 0.4);
+  triggered.sort(cmp);
+  borderline.sort(cmp);
+
+  const combined = includeBorderline ? [...triggered, ...borderline] : triggered;
+  const out = combined.slice(0, limit);
+  Object.defineProperty(out, 'totalTriggered', { value: triggered.length, enumerable: false });
+  Object.defineProperty(out, 'borderline', { value: borderline, enumerable: false });
+  return out;
+}
+
+/**
+ * 压力沙盒连锁反应推演：对比常态（50）与当前模拟电量下，
+ * 新增激活 / 解除的跨卷规则与新突破阈值的内在议会席位。
+ * 纯函数，不修改输入 scores。
+ */
+export function simulateStressImpact(scores, energy, DATA = {}, { completedVolumes = [], mask = null } = {}) {
+  const e = clamp(Number.isFinite(energy) ? energy : 50, 0, 100);
+  const baseSandbox = pressureSandbox(scores, 50);
+  const sandbox = pressureSandbox(scores, e);
+  if (Math.abs(e - 50) < 0.001) {
+    return { sandbox, addedRules: [], clearedRules: [], addedParliament: [] };
+  }
+
+  const rules = DATA?.crossRules || [];
+  const baseRules = completedVolumes.length >= 3
+    ? matchCrossRules(baseSandbox.scores, mask, rules, completedVolumes)
+    : [];
+  const nextRules = completedVolumes.length >= 3
+    ? matchCrossRules(sandbox.scores, mask, rules, completedVolumes)
+    : [];
+  const baseRuleIds = new Set(baseRules.map((r) => r.id));
+  const nextRuleIds = new Set(nextRules.map((r) => r.id));
+  const addedRules = nextRules.filter((r) => !baseRuleIds.has(r.id));
+  const clearedRules = baseRules.filter((r) => !nextRuleIds.has(r.id));
+
+  const baseParl = innerParliament(baseSandbox.scores, PARLIAMENT_PAIRS.length);
+  const nextParl = innerParliament(sandbox.scores, PARLIAMENT_PAIRS.length);
+  const baseParlKeys = new Set(baseParl.map((p) => `${p.a}|${p.b}`));
+  const addedParliament = nextParl.filter((p) => !baseParlKeys.has(`${p.a}|${p.b}`));
+
+  return { sandbox, addedRules, clearedRules, addedParliament };
 }
 
 /* ============================================================

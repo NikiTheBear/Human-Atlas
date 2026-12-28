@@ -8,6 +8,7 @@
    ============================================================ */
 
 import { round, clamp } from './utils.js';
+import { enneagramSummary } from '../viz/enneagramSvg.js';
 
 const top = (map, ids) => ids
   .map((id) => ({ id, v: map[id] }))
@@ -216,22 +217,18 @@ const BUILDERS = {
     const O = Number.isFinite(o) ? o : 50;
     const G = Number.isFinite(g) ? g : 50;
 
-    let orderTag;
-    if (O >= 62) orderTag = '守序';
-    else if (O <= 38) orderTag = '混乱';
-    else orderTag = '中立';
-
-    let goodTag;
-    if (G >= 62) goodTag = '善良';
-    else if (G <= 38) goodTag = '冷硬';
-    else goodTag = '中立';
+    const E = 100 / 3;
+    const orderTag = O >= 2 * E ? '守序' : O <= E ? '混乱' : '中立';
+    const goodTag = G >= 2 * E ? '善良' : G <= E ? '冷硬' : '中立';
 
     const map = {
       '守序善良': 'Lawful Good', '守序中立': 'Lawful Neutral', '守序冷硬': 'Lawful Evil',
-      '中立善良': 'Neutral Good', '中立中立': 'True Neutral', '中立冷硬': 'Neutral Evil',
+      '中立善良': 'Neutral Good', '绝对中立': 'True Neutral', '中立冷硬': 'Neutral Evil',
       '混乱善良': 'Chaotic Good', '混乱中立': 'Chaotic Neutral', '混乱冷硬': 'Chaotic Evil',
     };
-    const name = `${orderTag}${goodTag === '中立' ? '中立' : goodTag}`;
+    const name = orderTag === '中立' && goodTag === '中立'
+      ? '绝对中立'
+      : `${orderTag}${goodTag}`;
     return {
       title: `${name} · ${map[name] || 'True Neutral'}`,
       tag: `秩序 ${Math.round(O)} / 良善 ${Math.round(G)}，坐标只是语言，不是判决书`,
@@ -253,17 +250,22 @@ const BUILDERS = {
     };
   },
 
-  /* Vol.12 · 九型主型 × 本能副型 */
+  /* Vol.12 · 九型主型（含侧翼 Wing） × 本能副型 */
   vol12(S, Z, L) {
     const enns = ['enn_1', 'enn_2', 'enn_3', 'enn_4', 'enn_5', 'enn_6', 'enn_7', 'enn_8', 'enn_9'];
     const insts = ['inst_sp', 'inst_sx', 'inst_so'];
     const e = top(S, enns)[0];
     const i = top(S, insts)[0];
     if (!e && !i) return null;
+    const enn = enneagramSummary(S);
     const instLabel = { inst_sp: '自保型 (SP)', inst_sx: '一对一型 (SX)', inst_so: '社交型 (SO)' };
+    const mainLabel = enn.main && enn.wing
+      ? `${enn.wingCode} ${enn.main.short}`
+      : (L[e?.id] || '主型未明');
+    const wingNote = enn.main && enn.wing ? `，侧翼指向 ${enn.wing.n}号${enn.wing.short}` : '';
     return {
-      title: `${L[e?.id] || '主型未明'}${i ? ` · ${instLabel[i.id]}` : ''}`,
-      tag: e ? `「${L[e.id]}」这条恐惧轴在你身上最响，本能默认落在${instLabel[i?.id] || '未明'}` : '',
+      title: `${mainLabel}${i ? ` · ${instLabel[i.id]}` : ''}`,
+      tag: e ? `「${L[e.id]}」这条恐惧轴在你身上最响${wingNote}，本能默认落在${instLabel[i?.id] || '未明'}` : '',
       anchors: [e, i].filter(Boolean),
     };
   },

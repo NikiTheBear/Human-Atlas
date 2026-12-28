@@ -87,7 +87,13 @@ export function go(hash) {
 }
 
 export function parseHash() {
-  const raw = (location.hash || '').replace(/^#/, '');
+  let raw = (location.hash || '').replace(/^#/, '');
+  let fragmentKey = '';
+  const keyMatch = raw.match(/#key=([A-Za-z0-9\-_]+)/);
+  if (keyMatch) {
+    fragmentKey = keyMatch[1];
+    raw = raw.slice(0, keyMatch.index);
+  }
   const qIdx = raw.indexOf('?');
   const pathRaw = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
   const queryRaw = qIdx >= 0 ? raw.slice(qIdx + 1) : '';
@@ -99,7 +105,7 @@ export function parseHash() {
       for (const [k, v] of sp.entries()) query[k] = v;
     } catch { /* ignore malformed query */ }
   }
-  return { parts, path: parts.join('/'), query };
+  return { parts, path: parts.join('/'), query, fragmentKey };
 }
 
 export function prefersReduced() {

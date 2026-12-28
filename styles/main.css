@@ -6181,7 +6181,8 @@ html[data-theme='dark'] {
   opacity: 0.6;
 }
 
-.rfold.is-open .rfold__chev { transform: rotate(180deg); }
+.rfold.is-open .rfold__chev,
+.rfold__toggle[aria-expanded='true'] .rfold__chev { transform: rotate(180deg); }
 
 /* 0fr → 1fr：与 guide-card / cmp-mpanel 同一手法，不写死 max-height */
 .rfold__inner {
@@ -7812,4 +7813,2344 @@ button.peer-chip.peer-chip__pick {
   margin: 0;
   font-size: 12.5px;
   color: var(--text-secondary);
+}
+
+/* ============================================================
+   Wave 3A · HA-1 ~ HA-5 样式
+   ============================================================ */
+
+/* ---------- HA-1 · 36 原型双轨星图 ---------- */
+.arch-drawer {
+  margin-top: 18px;
+}
+
+.arch-drawer__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--gold) 38%, var(--border));
+  background: var(--bg-inset);
+  color: var(--gold);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.arch-drawer__toggle:hover {
+  border-color: var(--gold);
+}
+
+.arch-drawer__body {
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+
+.arch-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.arch-dual-card {
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  border-top: 2px solid var(--gold);
+}
+
+.arch-dual-card.is-z {
+  border-top-color: var(--vol2);
+}
+
+.arch-dual-card__kicker {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--text-tertiary);
+  margin-bottom: 6px;
+}
+
+.arch-dual-card h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-family: var(--font-serif);
+}
+
+.arch-dual-card__meta {
+  font-size: 11px;
+  color: var(--gold);
+  margin-bottom: 8px;
+}
+
+.arch-dual-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.arch-dual-note {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--gold-wash);
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.arch-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+
+.arch-all-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.arch-mini {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  opacity: 0.78;
+}
+
+.arch-mini.is-eligible {
+  opacity: 1;
+}
+
+.arch-mini.is-top {
+  border-color: var(--gold);
+  box-shadow: var(--shadow-xs);
+}
+
+.arch-mini__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.arch-mini__top b {
+  font-size: 14px;
+  font-family: var(--font-serif);
+}
+
+.arch-mini__fit {
+  font-size: 12px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+}
+
+.arch-mini__latin {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.06em;
+  margin: 2px 0 8px;
+}
+
+.arch-mini__bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-hair);
+  overflow: hidden;
+}
+
+.arch-mini__bar i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+}
+
+.arch-mini__cov {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin: 6px 0 8px;
+}
+
+.arch-mini__dims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.arch-dim-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: var(--bg-inset);
+  color: var(--text-tertiary);
+}
+
+.arch-dim-pill.is-hit {
+  color: var(--text-primary);
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+}
+
+.arch-mini__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.arch-miss-link {
+  font-size: 10.5px;
+  color: var(--gold);
+  text-decoration: none;
+}
+
+/* ---------- HA-1 · 127 维个人显微镜 + 原题溯源 ---------- */
+.solo-micro__viewtabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.solo-micro__bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.solo-micro__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.solo-micro__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.solo-micro__search {
+  flex: 1;
+  min-width: 180px;
+}
+
+.solo-micro__list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.solo-micro__row {
+  display: grid;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(80px, 1.4fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--border-hair);
+  cursor: pointer;
+}
+
+.solo-micro__row:hover,
+.solo-micro__row.is-open {
+  background: var(--bg-inset);
+}
+
+.solo-micro__lead {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.solo-micro__name {
+  font-size: 13px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.solo-micro__vol {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.solo-micro__ruler {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+
+.solo-micro__line {
+  width: 100%;
+  height: 2px;
+  background: var(--border);
+  border-radius: 999px;
+}
+
+.solo-micro__mid {
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  height: 10px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.solo-micro__dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 2px solid var(--bg-card);
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.solo-micro__dot.is-pos { background: var(--vol1); }
+.solo-micro__dot.is-neg { background: var(--vol2); }
+
+.solo-micro__tail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.solo-micro__score {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  min-width: 24px;
+  text-align: right;
+}
+
+.solo-micro__z {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+}
+
+.solo-micro__z.is-pos {
+  color: var(--vol1);
+  background: color-mix(in srgb, var(--vol1) 12%, transparent);
+}
+
+.solo-micro__z.is-neg {
+  color: var(--vol2);
+  background: color-mix(in srgb, var(--vol2) 12%, transparent);
+}
+
+.ev-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.ev-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.ev-dots i.is-on {
+  background: var(--gold);
+}
+
+.ev-import-badge {
+  font-size: 9.5px;
+  color: var(--text-tertiary);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-strong);
+  white-space: nowrap;
+}
+
+.solo-micro__drawer {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-page-tint);
+}
+
+.solo-micro__drawer-inner {
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+}
+
+.solo-micro__mirror {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.solo-micro__face {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.solo-micro__face-tag {
+  display: block;
+  font-size: 10px;
+  color: var(--gold);
+  margin-bottom: 4px;
+  letter-spacing: 0.08em;
+}
+
+.solo-micro__face.is-shadow .solo-micro__face-tag {
+  color: var(--vol1);
+}
+
+.solo-micro__face b {
+  display: block;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.solo-micro__face p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.solo-micro__alchemy {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--gold-wash);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.trace-box__head {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.trace-list {
+  display: grid;
+  gap: 8px;
+}
+
+.trace-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.trace-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.trace-item__dir.is-up { color: var(--vol1); font-weight: 600; }
+.trace-item__dir.is-down { color: var(--vol2); font-weight: 600; }
+
+.trace-item__q {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--text-primary);
+  line-height: 1.6;
+}
+
+.trace-item__a {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ---------- HA-2 · 沙盒联动 / 临界规则 / 双人高压模拟 / 双向潜台词 ---------- */
+.sandbox__chain {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.sandbox-chain__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+  letter-spacing: 0.06em;
+}
+
+.sandbox-chain__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sandbox-chain__h {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-bottom: 8px;
+}
+
+.sandbox-chain__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 12px;
+}
+
+.sandbox-chain__badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--vol1) 14%, transparent);
+  color: var(--vol1);
+}
+
+.sandbox-chain__item.is-cleared .sandbox-chain__badge {
+  background: color-mix(in srgb, var(--vol2) 14%, transparent);
+  color: var(--vol2);
+}
+
+.sandbox-chain__tag {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  margin-left: auto;
+}
+
+.sandbox-parl-item {
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 12px;
+}
+
+.sandbox-parl-item summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sandbox-parl-item__body p {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+
+.sandbox-parl-item__tip {
+  color: var(--gold) !important;
+}
+
+.cross-nearmiss {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-card);
+}
+
+.cross-nearmiss__summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.cross-nearmiss__list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.cross-nearmiss__item {
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-inset);
+}
+
+.cross-nearmiss__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.cross-nearmiss__gap {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--gold);
+}
+
+.cross-leverage {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: var(--gold-wash);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.cross-leverage p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.parliament__tip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.parliament-more__btn {
+  margin: 12px 0;
+}
+
+.parliament-more__label {
+  margin: 14px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-tertiary);
+}
+
+.parliament.is-borderline {
+  opacity: 0.86;
+  border-style: dashed;
+}
+
+.cmp-stress {
+  margin: 26px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.cmp-stress__summary {
+  padding: 14px 18px;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.cmp-stress__body {
+  padding: 0 18px 18px;
+  border-top: 1px solid var(--border-hair);
+}
+
+.cmp-stress__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.cmp-stress__sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cmp-stress__lbl {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.cmp-stress__banner {
+  margin: 14px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.cmp-stress__ecos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.cmp-stress__eco {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 12px;
+}
+
+.cmp-stress__eco.is-down b { color: var(--vol1); }
+.cmp-stress__eco.is-up b { color: var(--vol2); }
+
+.cmp-stress__cols {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in srgb, var(--vol1) 35%, var(--border));
+  background: color-mix(in srgb, var(--vol1) 6%, transparent);
+}
+
+.cmp-stress__colhead {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--vol1);
+  margin-bottom: 6px;
+}
+
+.cmp-stress__colitem p {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.subtext-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.subtext-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------- HA-3 · 时间胶囊 2.0 & 30 天炼金实验本 ---------- */
+.timeline__seal {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  margin-bottom: 12px;
+}
+
+.timeline__seal-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.timeline__seal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.timeline__tag-in {
+  flex: 1;
+  min-width: 150px;
+}
+
+.timeline__note-in {
+  flex: 1.5;
+  min-width: 180px;
+}
+
+.timeline__input-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.timeline__axis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.timeline__node {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.timeline__node.is-sel {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+}
+
+.timeline__node-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.timeline__node-lbl small {
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.timeline__node-del {
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.timeline__migration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  font-size: 12px;
+}
+
+.timeline__mig-label {
+  color: var(--text-tertiary);
+}
+
+.timeline__mig-node {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.timeline__curve-tabs,
+.timeline__dim-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.timeline__dim-chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.timeline__dim-chip.is-on {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-wash);
+}
+
+.timeline-curve-svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+
+.exp-add-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: transparent;
+  color: var(--gold);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-add-btn.is-saved {
+  border-color: var(--vol2);
+  color: var(--vol2);
+  background: color-mix(in srgb, var(--vol2) 10%, transparent);
+}
+
+.exp-tracker {
+  margin-bottom: 18px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.exp-tracker__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.exp-tracker__head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-family: var(--font-serif);
+}
+
+.exp-tracker__list {
+  display: grid;
+  gap: 10px;
+}
+
+.exp-item {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.exp-item.is-kept {
+  border-left: 3px solid var(--vol2);
+}
+
+.exp-item.is-revised {
+  border-left: 3px solid var(--vol1);
+}
+
+.exp-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.exp-item__src {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--gold-wash);
+  color: var(--gold);
+}
+
+.exp-item__del {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.exp-item__tip {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.exp-item__statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.exp-item__note {
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+/* ---------- HA-4 · 跨场景 BYOK & 群像矩阵穿透 / 补位蓝图 ---------- */
+.byok-collapse {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.byok-collapse__summary {
+  padding: 12px 16px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--gold);
+  font-weight: 500;
+}
+
+.byok-collapse .byok-panel {
+  margin-top: 0;
+  border: 0;
+  border-top: 1px solid var(--border-hair);
+  border-radius: 0;
+}
+
+.byok-scenes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.byok-scene.is-on {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-wash);
+}
+
+.aff-cell-btn {
+  width: 100%;
+  height: 100%;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.aff-cell-btn:hover {
+  outline: 1.5px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.squad-pair-drawer {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: var(--bg-card);
+}
+
+.squad-pair-drawer__top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.squad-pair-drawer__grade {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--gold);
+}
+
+.squad-pair-drawer__ecos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.squad-pair-drawer__warn {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--vol1);
+}
+
+.squad-patch {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, var(--border));
+  background: var(--bg-card);
+}
+
+.squad-patch__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.squad-patch__dims,
+.squad-patch__archs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.squad-patch__lbl {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.squad-patch__arch {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--gold-wash);
+  color: var(--gold);
+  font-size: 11.5px;
+}
+
+.squad-patch__peers {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.squad-patch__peer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+}
+
+.squad-patch__peer p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ---------- HA-5 · 多档案槽位 / 全量备份导入 / 识图导码 ---------- */
+.profile-badge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: var(--gold-wash);
+  color: var(--gold);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.profiles-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.profile-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.profile-row.is-active {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+}
+
+.profile-row__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.profile-row__nick {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.profile-row__badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #fff;
+}
+
+.profile-row__meta {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+.profile-row__acts {
+  display: flex;
+  gap: 6px;
+}
+
+.profile-row__del {
+  color: var(--vol1);
+}
+
+.profiles-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.profiles-create .field {
+  flex: 1;
+  min-width: 160px;
+}
+
+.import-dropzone {
+  padding: 14px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-inset);
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.import-dropzone.is-over {
+  border-color: var(--gold);
+  background: var(--gold-wash);
+  color: var(--gold);
+}
+
+.import-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.import-bundle-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: var(--gold-wash);
+  font-size: 12px;
+}
+
+.import-bundle-opts__title {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.import-bundle-opts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.peer-chip--local {
+  border-color: color-mix(in srgb, var(--vol2) 45%, var(--border)) !important;
+  color: var(--vol2) !important;
+}
+
+.reset-keep-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .arch-dual-grid,
+  .solo-micro__mirror,
+  .sandbox-chain__grid,
+  .cmp-stress__sliders {
+    grid-template-columns: 1fr;
+  }
+
+  .solo-micro__row {
+    grid-template-columns: minmax(90px, 1fr) minmax(56px, 0.9fr) auto;
+    gap: 8px;
+    padding: 10px;
+  }
+}
+
+/* ============================================================
+   Wave 3B · HA-6 ~ HA-9 样式
+   ============================================================ */
+
+/* ---------- HA-6 · 九型九芒星环图 ---------- */
+.enneagram-wrap {
+  display: grid;
+  gap: 14px;
+}
+
+.enneagram-svg {
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.enneagram-node:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 4px;
+}
+
+.enneagram-node.is-selected .enneagram-dot {
+  stroke-width: 2.5;
+}
+
+.enneagram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.enneagram-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.enneagram-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  background: currentColor;
+}
+
+.enneagram-legend i.dash {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px);
+}
+
+.enneagram-detail {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+}
+
+.enneagram-detail__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.enneagram-detail__top b {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  color: var(--text-primary);
+}
+
+.enneagram-detail__role {
+  font-size: 11px;
+  color: var(--gold);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--gold-wash);
+}
+
+.enneagram-detail__score {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.enneagram-detail p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.enneagram-instincts {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hair);
+}
+
+.enneagram-instincts__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.enneagram-instincts__badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--gold);
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--border));
+  border-radius: var(--radius-pill);
+}
+
+.enneagram-inst-row {
+  display: grid;
+  grid-template-columns: 28px 82px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.enneagram-inst-row__code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.enneagram-inst-row.is-lead .enneagram-inst-row__code,
+.enneagram-inst-row.is-lead .enneagram-inst-row__val {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.enneagram-inst-row__name {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.enneagram-inst-row__bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border-hair);
+  overflow: hidden;
+}
+
+.enneagram-inst-row__bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.enneagram-inst-row__val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+/* ---------- HA-6 · TKI × PAC 冲突剧场图 ---------- */
+.conflict-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.conflict-svg {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.conflict-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conflict-chip {
+  font-size: 11.5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--bg-inset);
+}
+
+.conflict-chip.is-primary {
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--border));
+  color: var(--gold);
+  background: var(--gold-wash);
+}
+
+.conflict-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+/* ---------- HA-7 · 海报预览与打印编排器 ---------- */
+.poster-preview {
+  display: grid;
+  gap: 12px;
+}
+
+.poster-preview__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.poster-preview__themes {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.poster-preview__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.poster-preview__stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  max-height: 58vh;
+  overflow: auto;
+}
+
+.poster-preview__img {
+  max-width: 100%;
+  max-height: 54vh;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: var(--shadow-sm);
+}
+
+.poster-preview__meta {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.print-composer__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.print-composer__list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.print-composer__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-inset);
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+/* ---------- HA-8 · 报告悬浮目录 / 双面镜全翻 / 字号切换 / A11y / SW 更新 ---------- */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.font-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--dur-fast), color var(--dur-fast);
+}
+
+.font-toggle:hover,
+.font-toggle[aria-pressed='true'] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.mirror-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 12px;
+}
+
+.report-toc {
+  display: none;
+}
+
+@media (min-width: 1320px) {
+  .report-toc {
+    position: fixed;
+    top: 124px;
+    right: max(14px, calc((100vw - var(--page-max)) / 2 - 156px));
+    width: 140px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 25;
+  }
+}
+
+.report-toc__progress {
+  width: 100%;
+  height: 2px;
+  background: var(--border-hair);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.report-toc__bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--gold);
+  transition: width 80ms linear;
+}
+
+.report-toc__list {
+  display: grid;
+  gap: 2px;
+  border-left: 1px solid var(--border-hair);
+  padding-left: 8px;
+}
+
+.report-toc__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.report-toc__item:hover,
+.report-toc__item.is-on {
+  color: var(--gold);
+}
+
+.report-toc__item.is-on {
+  font-weight: 600;
+}
+
+.report-toc__no {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.report-toc__top {
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.report-toc__top:hover {
+  color: var(--text-primary);
+}
+
+.report-toc-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 18px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 1320px) {
+  .report-toc-fab {
+    display: none;
+  }
+}
+
+.report-toc-fab__btn {
+  padding: 9px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: var(--bg-card-raise);
+  color: var(--text-primary);
+  font-size: 12px;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+.report-toc-fab__menu {
+  flex-direction: column;
+  min-width: 168px;
+  max-height: 55vh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card-raise);
+  box-shadow: var(--shadow-md);
+}
+
+.report-toc-fab__item {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.report-toc-fab__item:hover {
+  background: var(--bg-inset);
+  color: var(--text-primary);
+}
+
+/* 舒朗大字号仅温和放大长阅读正文与题干，避免 375px 溢出 */
+html[data-font-scale='lg'] .q-prompt {
+  font-size: clamp(21px, 3.3vw, 29px);
+}
+
+html[data-font-scale='lg'] .opt__text,
+html[data-font-scale='lg'] .cross-card__insight,
+html[data-font-scale='lg'] .cross-card__advice,
+html[data-font-scale='lg'] .mirror-face__body,
+html[data-font-scale='lg'] .cover-verdict,
+html[data-font-scale='lg'] .manual-card ul,
+html[data-font-scale='lg'] .manual-card p,
+html[data-font-scale='lg'] .dual-state p {
+  font-size: 1.12em;
+  line-height: 1.85;
+}
+
+/* WCAG 2.1 AA 高对比度焦点外框 */
+.mirror-card:focus-visible,
+.scatter-dot:focus-visible,
+.cmp-mrow:focus-visible,
+.solo-micro__row:focus-visible,
+.aff-cell-btn:focus-visible,
+.report-toc__item:focus-visible,
+.report-toc-fab__btn:focus-visible,
+.font-toggle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* PWA 新版就绪无感提示条 */
+.sw-update-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid color-mix(in srgb, var(--gold) 50%, var(--border));
+  border-radius: var(--radius-pill);
+  background: var(--bg-card-raise);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-md);
+}
+
+.sw-update-bar__x {
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+/* ---------- HA-9 · 「馆员手记」私人反思便签 ---------- */
+.note-box {
+  margin-top: 10px;
+}
+
+.note-box.has-note .note-box__toggle {
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--border));
+  color: var(--gold);
+}
+
+.note-box__body {
+  margin-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.note-box__input {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.note-box__cap {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 640px) {
+  .print-composer__list {
+    grid-template-columns: 1fr;
+  }
+
+  .enneagram-inst-row {
+    grid-template-columns: 26px 76px minmax(0, 1fr) 28px;
+  }
+
+  .sw-update-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+  }
+}
+
+/* ============================================================
+   Wave 3C · HA-10 合成常模参考带 / HA-11 端侧内置 AI / HA-12 E2EE 协同房
+   ============================================================ */
+
+/* ---------- HA-10 · 合成参考常模 ---------- */
+.norm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, var(--border));
+  background: color-mix(in srgb, var(--gold-wash) 70%, transparent);
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.norm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-inset);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.norm-legend--eco {
+  margin: 0 0 14px;
+  justify-content: flex-start;
+}
+
+.norm-legend__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.norm-legend__key {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.norm-legend__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.norm-legend__disc {
+  width: 100%;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.solo-micro__norm-outer,
+.solo-micro__norm-iqr,
+.solo-micro__norm-p50 {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.solo-micro__norm-outer {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gold) 20%, var(--border));
+}
+
+.solo-micro__norm-iqr {
+  height: 8px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--gold) 38%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+}
+
+.solo-micro__norm-p50 {
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--gold);
+  transform: translate(-50%, -50%);
+}
+
+.solo-micro__mid { z-index: 2; }
+.solo-micro__dot { z-index: 3; }
+
+.solo-micro.is-norm-hidden .solo-micro__norm-outer,
+.solo-micro.is-norm-hidden .solo-micro__norm-iqr,
+.solo-micro.is-norm-hidden .solo-micro__norm-p50 {
+  display: none;
+}
+
+.norm-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.norm-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.norm-card__band {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.norm-card__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.norm-card__disc {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.eco-norm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--gold) 38%, var(--border));
+  background: color-mix(in srgb, var(--gold-wash) 65%, transparent);
+  color: var(--gold);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.eco-break__norm-line {
+  margin-top: 4px;
+  color: var(--gold);
+}
+
+/* ---------- HA-11 · 浏览器端侧内置 AI 适配器 ---------- */
+.byok-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 10px 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.byok-mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.byok-mode-btn.is-on {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold-wash) 78%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.byok-cap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.byok-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.byok-cap-pill.is-ready {
+  border-color: color-mix(in srgb, var(--tier-4, #3f6355) 55%, var(--border));
+  background: color-mix(in srgb, var(--tier-4, #3f6355) 12%, transparent);
+  color: var(--tier-4, #3f6355);
+}
+
+.byok-cap-pill.is-dl {
+  border-color: color-mix(in srgb, var(--gold) 50%, var(--border));
+  background: color-mix(in srgb, var(--gold-wash) 75%, transparent);
+  color: var(--gold);
+}
+
+.byok-ondevice-box,
+.byok-ondevice-fallback {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.byok-ondevice-box {
+  border-color: color-mix(in srgb, var(--tier-4, #3f6355) 45%, var(--border));
+}
+
+.byok-ondevice-box b,
+.byok-ondevice-fallback b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-primary);
+}
+
+.byok-ondevice-box p,
+.byok-ondevice-fallback p {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+}
+
+.byok-dl-bar {
+  height: 6px;
+  margin: 0 0 10px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.byok-dl-bar__fill {
+  height: 100%;
+  width: 0;
+  background: var(--gold);
+  transition: width 0.2s ease;
+}
+
+/* ---------- HA-12 · E2EE 端到端加密阅后即焚协同房 ---------- */
+.e2ee-room {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.e2ee-room__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  list-style: none;
+}
+
+.e2ee-room__summary::-webkit-details-marker { display: none; }
+
+.e2ee-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.e2ee-badge.is-live {
+  border-color: color-mix(in srgb, var(--tier-4, #3f6355) 55%, var(--border));
+  background: color-mix(in srgb, var(--tier-4, #3f6355) 14%, transparent);
+  color: var(--tier-4, #3f6355);
+}
+
+.e2ee-room__body {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.e2ee-room__note,
+.e2ee-room__warn {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.e2ee-room__warn { color: var(--tier-1, #8c4a32); }
+
+.e2ee-room__config {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.e2ee-room__relay-in {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.e2ee-room__ttl {
+  width: auto;
+  font-size: 12px;
+}
+
+.e2ee-room__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.e2ee-room__status {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.e2ee-room__active {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-inset);
+}
+
+.e2ee-room__meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.e2ee-room__url {
+  word-break: break-all;
+  font-size: 11.5px;
+}
+
+.e2ee-seal-box {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.e2ee-guest-list {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.e2ee-guest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.e2ee-guest-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.e2ee-guest-row__meta span {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.e2ee-join-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--tier-4, #3f6355) 45%, var(--border));
+  background: var(--bg-inset);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.e2ee-burn-btn {
+  color: var(--tier-1, #8c4a32);
+}
+
+@media (max-width: 640px) {
+  .e2ee-room__config {
+    grid-template-columns: 1fr;
+  }
+
+  .norm-legend {
+    padding: 8px 10px;
+  }
+
+  .byok-mode-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

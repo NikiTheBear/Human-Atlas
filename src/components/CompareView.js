@@ -9,12 +9,22 @@ import { el, round, toast, clamp, copyText, downloadText } from '../core/utils.j
 import {
   decodeSoulCode, encodeSoulCode, loadSavedPeers, savePeer, removeSavedPeer,
   savePendingCompareInvite, clearPendingCompareInvite,
+  listProfiles, loadProfileSummary, consumePendingComparePair,
 } from '../core/storage.js';
 import { computeAll } from '../core/scoring.js';
-import { compareStates, displayName } from '../core/comparator.js';
+import { compareStates, displayName, simulateDyadStress } from '../core/comparator.js';
 import { buildComparePrompt } from '../core/dossierCore.js';
+import { canScanQrImage, decodeQrFromImageFile } from '../core/qrScan.js';
 import { downloadComparePoster } from './Exporter.js';
 import { openQrDialog } from './Dialogs.js';
+import { createByokPanel } from './ByokPanel.js';
+import { createE2eeRoomPanel } from './E2eeRoomPanel.js';
+import { getAdapter } from '../core/cloudAdapter.js';
+import {
+  SYNTHETIC_NORM_META,
+  getSyntheticEcologyPercentiles,
+  estimatePercentileRank,
+} from '../core/syntheticNorms.js';
 import { radarSvg } from '../viz/radarSvg.js';
 import { ecologySvg } from '../viz/ecologySvg.js';
 import {
@@ -255,8 +265,12 @@ export function renderCompare(root, ctx) {
     || Object.keys(App.state.computedScores || {}).some((d) => Number.isFinite(App.state.computedScores[d]));
   const selfCode = selfHasData ? soulCode() : '';
 
+  const handoffPair = consumePendingComparePair();
+  const initialCodeA = handoffPair?.codeA || selfCode;
+  const initialCodeB = handoffPair?.codeB || '';
+
   /* 邀约链接解析（#/compare?with=<HA4> 或 #/join/<HA4>） */
-  const rawInvite = String(inviteCode || query?.with || '').replace(/\s+/g, '');
+  const rawInvite = handoffPair ? '' : String(inviteCode || query?.with || '').replace(/\s+/g, '');
   const inviteDec = rawInvite ? decodeSoulCode(rawInvite, DATA.dimOrder) : null;
   const hasValidInvite = Boolean(inviteDec?.ok);
   const inviteName = hasValidInvite ? (inviteDec.state.nickname || '这位朋友') : '';
@@ -288,24 +302,50 @@ export function renderCompare(root, ctx) {
   const form = el('div', { class: 'cmp-form' });
 
   let slotA = null;
-  slotA = slotInput('a', 'A · 你（或你对 TA 的投射）', selfCode, (s) => {
-    const rawCode = (slotA ? slotA.ta.value : selfCode).trim();
+  slotA = slotInput('a', 'A · 你（或你对 TA 的投射）', initialCodeA, (s) => {
+    const rawCode = (slotA ? slotA.ta.value : initialCodeA).trim();
     const isProjMatch = projMeta && rawCode === projMeta.code;
     if (!isProjMatch) projMeta = null;
     stateA = s
       ? hydrate({
         ...s,
-        nickname: isProjMatch ? projMeta.name : (s.nickname || App.state.nickname || ''),
+        nickname: isProjMatch ? projMeta.name : (handoffPair?.nameA && rawCode === handoffPair.codeA ? handoffPair.nameA : (s.nickname || App.state.nickname || '')),
         _isProjection: Boolean(isProjMatch),
       })
       : null;
     maybeRender();
   }, DATA.dimOrder);
-  const slotB = slotInput('b', 'B · 对方', '', (s) => {
+  const slotB = slotInput('b', 'B · 对方', initialCodeB, (s) => {
     stateB = s;
     syncSavePeerBar();
     maybeRender();
   }, DATA.dimOrder);
+
+  // HA-5 · B 槽渐进式二维码识图导入
+  const slotBFoot = slotB.node.querySelector('.cmp-slot__foot');
+  if (slotBFoot) {
+    const bQrInput = el('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+    const bQrBtn = el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--ghost',
+      style: { display: 'none' },
+      text: '识图导码',
+      onclick: () => bQrInput.click(),
+    });
+    bQrInput.addEventListener('change', async () => {
+      const f = bQrInput.files?.[0];
+      bQrInput.value = '';
+      if (!f) return;
+      const r = await decodeQrFromImageFile(f);
+      if (!r.ok) { toast(r.error || '未识别到清晰二维码'); return; }
+      slotB.ta.value = r.code;
+      slotB.ta.dispatchEvent(new Event('input'));
+      toast('已识别二维码并载入 B 槽');
+    });
+    slotBFoot.insertBefore(bQrBtn, slotBFoot.querySelector('.cmp-slot__status'));
+    slotBFoot.appendChild(bQrInput);
+    canScanQrImage().then((ok) => { if (ok) bQrBtn.style.display = ''; });
+  }
 
   /* 「我以为的 TA」投射对照抽屉（纯内存临时算分，绝不写入本地档案） */
   const projDrawer = buildProjectionDrawer(DATA, ({ code, name }) => {
@@ -361,13 +401,29 @@ export function renderCompare(root, ctx) {
   function renderPeers() {
     peerListWrap.innerHTML = '';
     const peers = loadSavedPeers();
-    if (!peers.length) {
+    const otherProfiles = listProfiles().filter((p) => !p.active && p.dimCount > 0);
+    if (!peers.length && !otherProfiles.length) {
       peerListWrap.appendChild(el('span', {
         class: 'peer-book__empty',
         text: '粘贴对方的 HA4- 码后，可一键收藏到本地关系簿，下次免复制直接点选。',
       }));
       return;
     }
+    otherProfiles.forEach((p) => {
+      peerListWrap.appendChild(el('button', {
+        type: 'button',
+        class: 'peer-chip peer-chip__pick peer-chip--local',
+        text: `本机 · ${p.label}（${p.dimCount}维）`,
+        title: '一键填入本机其他档案槽',
+        onclick: () => {
+          const sum = loadProfileSummary(p.id);
+          const code = encodeSoulCode(sum.state, DATA.dimOrder);
+          slotB.ta.value = code;
+          slotB.ta.dispatchEvent(new Event('input'));
+          toast(`已载入本机档案「${p.label}」`);
+        },
+      }));
+    });
     peers.forEach((p) => {
       const chip = el('span', { class: 'peer-chip' }, [
         el('button', {
@@ -469,6 +525,21 @@ export function renderCompare(root, ctx) {
       : null,
   ]);
   wrap.appendChild(actions);
+
+  // HA-12 · 可选 E2EE 阅后即焚合盘协同房（默认折叠，保留 HA4- 短码主路径）
+  if (selfHasData) {
+    wrap.appendChild(createE2eeRoomPanel({
+      mode: 'compare',
+      id: 'cmp-e2ee-room',
+      getHostCode: () => selfCode,
+      nickname: App.state.nickname || '',
+      onGuestCode: (guestCode) => {
+        slotB.ta.value = guestCode;
+        slotB.ta.dispatchEvent(new Event('input'));
+        setTimeout(() => maybeRender(true), 360);
+      },
+    }));
+  }
 
   wrap.appendChild(resultBox);
 
@@ -652,6 +723,13 @@ function renderResult(box, A, B, { DATA, col }) {
       text: A._isProjection ? '投射战报 · 黑金版' : '合盘战报 · 黑金版',
       onclick: (e) => exportPoster('dark', e.currentTarget, e.currentTarget.textContent),
     }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--sm btn--ghost',
+      id: 'cmp-print-btn',
+      text: '打印 / 导出 A4 PDF',
+      onclick: () => setTimeout(() => window.print(), 150),
+    }),
   ]);
   box.appendChild(shareBar);
 
@@ -685,6 +763,18 @@ function renderResult(box, A, B, { DATA, col }) {
     ]);
     box.appendChild(head);
 
+    const ecoNormBands = getSyntheticEcologyPercentiles();
+    const ecoNormBar = el('div', { class: 'norm-legend norm-legend--eco' }, [
+      el('span', { class: 'norm-badge', dataset: { normSource: 'synthetic-mc' }, text: SYNTHETIC_NORM_META.badge }),
+      el('span', { class: 'norm-legend__key', text: '10,000 对随机合成双人配对分布参考（非真实人口常模）' }),
+    ]);
+    box.appendChild(ecoNormBar);
+    Promise.resolve(getAdapter().fetchNormPercentiles(DATA.dimOrder)).then((nr) => {
+      if (!ecoNormBar.isConnected || !nr?.ecologies) return;
+      const b = ecoNormBar.querySelector('.norm-badge');
+      if (b && nr.source === 'synthetic-mc') b.textContent = nr.badge || SYNTHETIC_NORM_META.badge;
+    }).catch(() => {});
+
     if (!eco.list.length) {
       box.appendChild(el('div', { class: 'res-card' }, [
         el('h4', { text: '交集维度还不足以推演生态位' }),
@@ -717,6 +807,8 @@ function renderResult(box, A, B, { DATA, col }) {
       const ecoGrid = el('div', { class: 'eco-grid' });
       ordered.forEach((r) => {
         const isBest = r.id === eco.best?.id;
+        const ecoBand = ecoNormBands[r.id] || null;
+        const ecoRank = ecoBand ? estimatePercentileRank(r.value, ecoBand) : null;
         const card = el('div', { class: `eco-card${isBest ? ' is-best' : ''}` }, [
           el('div', { class: 'eco-card__top' }, [
             el('span', { class: 'eco-card__name', text: r.name }),
@@ -727,6 +819,13 @@ function renderResult(box, A, B, { DATA, col }) {
           el('div', { class: 'eco-card__meta' }, [
             el('span', { text: CONFIDENCE_LABEL[r.confidence] || '' }),
             el('span', { text: `${r.dimCount} 维参与` }),
+            ecoRank
+              ? el('span', {
+                class: 'eco-norm-pill',
+                title: `合成参考常模 (N=10,000 对)：P10=${ecoBand.p10} · P25=${ecoBand.p25} · P50=${ecoBand.p50} · P75=${ecoBand.p75} · P90=${ecoBand.p90}`,
+                text: `合成常模 P${ecoRank.pct}`,
+              })
+              : null,
           ]),
           r.hits.length
             ? el('div', { class: 'eco-card__hits' }, r.hits.map((h) => el('span', { class: 'eco-hit', text: h.label })))
@@ -784,6 +883,12 @@ function renderResult(box, A, B, { DATA, col }) {
             class: 'eco-break__foot',
             text: `校准后加权 ${round(r.weighted, 1)} · 原始均值 ${round(r.raw, 1)} · 雷区合计 −${round(r.penalty, 1)} → ${round(r.value, 1)}`,
           }));
+          if (ecoBand) {
+            body.appendChild(el('p', {
+              class: 'eco-break__foot eco-break__norm-line',
+              text: `合成参考带（N=10,000 对）：P10 ${ecoBand.p10} / P25 ${ecoBand.p25} / P50 ${ecoBand.p50} / P75 ${ecoBand.p75} / P90 ${ecoBand.p90}${ecoRank ? ` · 当前约 P${ecoRank.pct}` : ''}`,
+            }));
+          }
 
           return body;
         });
@@ -984,6 +1089,9 @@ function renderResult(box, A, B, { DATA, col }) {
     if (micro) box.appendChild(micro);
   }
 
+  /* ---------- HA-2 · 深夜高压冲突模拟器 ---------- */
+  box.appendChild(buildDyadStressDrawer(A, B, nameA, nameB, DATA));
+
   /* ---------- 关系三幕剧 · 潜台词 · 红黑榜 ---------- */
   {
     const script = relationshipScript(A, B, { a: A.maskIndex, b: B.maskIndex });
@@ -1010,37 +1118,74 @@ function renderResult(box, A, B, { DATA, col }) {
     });
     box.appendChild(timeline);
 
-    /* 潜台词解码器：默认解对方那一侧 */
-    const decoder = subtextDecoder(B, nameB);
-    if (decoder.length) {
-      const sh = el('div', { class: 'section-head' }, [
-        el('h2', { text: '潜台词解码器' }),
-        el('div', { class: 'section-head__hint', text: `${nameB} 说得最轻的那几句，通常最要紧` }),
+    /* 潜台词解码器：支持双向切换（我看 TA / 给 TA 看的我） */
+    const decoderB = subtextDecoder(B, nameB);
+    const decoderA = subtextDecoder(A, nameA);
+    if (decoderB.length || decoderA.length) {
+      let activeSide = decoderB.length ? 'b' : 'a';
+      const subHint = el('div', { class: 'section-head__hint' });
+      const subSwitch = el('div', { class: 'subtext-switch', id: 'subtext-switch' });
+      const subList = el('div', { class: 'subtext-list', id: 'subtext-list' });
+
+      const paintSubtext = () => {
+        const listData = activeSide === 'b' ? decoderB : decoderA;
+        const targetName = activeSide === 'b' ? nameB : nameA;
+        subHint.textContent = `${targetName} 说得最轻的那几句，通常最要紧`;
+        subSwitch.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('is-on', btn.dataset.side === activeSide);
+        });
+        subList.innerHTML = '';
+        if (!listData.length) {
+          subList.appendChild(el('p', { class: 'sandbox__hint', text: `${targetName} 暂无触发阈值的典型防御潜台词。` }));
+          return;
+        }
+        listData.forEach((d) => {
+          subList.appendChild(el('div', { class: 'subtext' }, [
+            el('div', { class: 'subtext__head' }, [
+              el('span', { class: 'subtext__tag', text: d.tag }),
+              el('span', { class: 'subtext__score', text: String(d.score) }),
+            ]),
+            el('div', { class: 'subtext__row' }, [
+              el('span', { class: 'subtext__k', text: '表面台词' }),
+              el('span', { class: 'subtext__v', text: d.line }),
+            ]),
+            el('div', { class: 'subtext__row' }, [
+              el('span', { class: 'subtext__k', text: '底层诉求' }),
+              el('span', { class: 'subtext__v', text: d.real }),
+            ]),
+            el('div', { class: 'subtext__row is-tip' }, [
+              el('span', { class: 'subtext__k', text: '不踩雷的回应' }),
+              el('span', { class: 'subtext__v', text: d.better }),
+            ]),
+          ]));
+        });
+      };
+
+      subSwitch.appendChild(el('button', {
+        type: 'button',
+        class: 'cmp-pill',
+        dataset: { side: 'b' },
+        text: `解码 ${nameB}（我看 TA）`,
+        onclick: () => { activeSide = 'b'; paintSubtext(); },
+      }));
+      subSwitch.appendChild(el('button', {
+        type: 'button',
+        class: 'cmp-pill',
+        dataset: { side: 'a' },
+        text: `解码 ${nameA}（给 TA 看的我）`,
+        onclick: () => { activeSide = 'a'; paintSubtext(); },
+      }));
+
+      const sh = el('div', { class: 'section-head subtext-head-bar' }, [
+        el('div', {}, [
+          el('h2', { text: '潜台词解码器' }),
+          subHint,
+        ]),
+        subSwitch,
       ]);
       box.appendChild(sh);
-
-      const list = el('div', { class: 'subtext-list' });
-      decoder.forEach((d) => {
-        list.appendChild(el('div', { class: 'subtext' }, [
-          el('div', { class: 'subtext__head' }, [
-            el('span', { class: 'subtext__tag', text: d.tag }),
-            el('span', { class: 'subtext__score', text: String(d.score) }),
-          ]),
-          el('div', { class: 'subtext__row' }, [
-            el('span', { class: 'subtext__k', text: '表面台词' }),
-            el('span', { class: 'subtext__v', text: d.line }),
-          ]),
-          el('div', { class: 'subtext__row' }, [
-            el('span', { class: 'subtext__k', text: '底层诉求' }),
-            el('span', { class: 'subtext__v', text: d.real }),
-          ]),
-          el('div', { class: 'subtext__row is-tip' }, [
-            el('span', { class: 'subtext__k', text: '不踩雷的回应' }),
-            el('span', { class: 'subtext__v', text: d.better }),
-          ]),
-        ]));
-      });
-      box.appendChild(list);
+      box.appendChild(subList);
+      paintSubtext();
     }
 
     /* 红黑榜 */
@@ -1081,13 +1226,13 @@ function renderResult(box, A, B, { DATA, col }) {
       grid2.appendChild(col2);
       box.appendChild(grid2);
     }
-    /* ---------- 双人 AI 深度精读密文（含刻度防误读 SCALE_GUARD） ---------- */
-    const getComparePrompt = () => buildComparePrompt({
+    /* ---------- 双人 AI 深度精读密文 + HA-4 通用 BYOK 深谈 ---------- */
+    const getComparePrompt = (extra = {}) => buildComparePrompt({
       res,
       eco,
       script,
-      subtextA: subtextDecoder(A, nameA),
-      subtextB: decoder,
+      subtextA: decoderA,
+      subtextB: decoderB,
       board,
       nameA,
       nameB,
@@ -1096,6 +1241,8 @@ function renderResult(box, A, B, { DATA, col }) {
       dimMap: DATA.dimMap,
       isProjection: Boolean(A._isProjection),
       projectionDiffs,
+      scene: extra.scene || '',
+      focusQuestion: extra.focusQuestion || '',
     });
     box.appendChild(el('div', { class: 'ai-prompt-bar', id: 'cmp-ai-prompt' }, [
       el('div', {}, [
@@ -1123,6 +1270,15 @@ function renderResult(box, A, B, { DATA, col }) {
         }),
       ]),
     ]));
+    box.appendChild(createByokPanel({
+      scope: A._isProjection ? 'projection' : 'compare',
+      id: 'cmp-byok-panel',
+      collapsed: true,
+      sceneOptions: ['暧昧拉扯', '恋人伴侣', '长期婚姻', '挚友知己', '创业合伙'],
+      titlePrefix: A._isProjection ? '浏览器直连 AI 深谈 · 投射校准' : '浏览器直连 AI 深谈 · 双人合盘',
+      downloadPrefix: 'human-atlas-compare-ai',
+      getPrompt: getComparePrompt,
+    }));
   }
 
   /* ---------- 页脚 ---------- */
@@ -1143,6 +1299,118 @@ function renderResult(box, A, B, { DATA, col }) {
 }
 
 /* ------------------------------------------------------------
+   HA-2 · 双人高压冲突模拟器（纯内存推演，不修改原 A / B）
+   ------------------------------------------------------------ */
+
+function buildDyadStressDrawer(A, B, nameA, nameB, DATA) {
+  const det = el('details', { class: 'cmp-stress', id: 'cmp-stress' });
+  det.appendChild(el('summary', { class: 'cmp-stress__summary' }, [
+    el('span', { text: '深夜高压冲突模拟 · 拖动双方电量看生态位涨跌与新爆发碰撞' }),
+    el('span', { class: 'cmp-proj__badge', text: '纯内存推演' }),
+  ]));
+
+  const body = el('div', { class: 'cmp-stress__body' });
+  const rA = el('input', { type: 'range', min: '0', max: '100', value: '50', class: 'sandbox__range', id: 'cmp-stress-a' });
+  const rB = el('input', { type: 'range', min: '0', max: '100', value: '50', class: 'sandbox__range', id: 'cmp-stress-b' });
+  const vA = el('b', { text: '50%' });
+  const vB = el('b', { text: '50%' });
+  const out = el('div', { class: 'cmp-stress__out' });
+
+  const presets = [
+    { label: '日常常态 (50/50)', a: 50, b: 50 },
+    { label: '深夜双双耗竭 (15/15)', a: 15, b: 15 },
+    { label: '一方崩盘 (15/75)', a: 15, b: 75 },
+    { label: '状态拉满 (85/85)', a: 85, b: 85 },
+  ];
+  const presetRow = el('div', { class: 'cmp-stress__presets' }, presets.map((pr) => el('button', {
+    type: 'button',
+    class: 'btn btn--xs btn--ghost',
+    text: pr.label,
+    onclick: () => {
+      rA.value = String(pr.a);
+      rB.value = String(pr.b);
+      paint();
+    },
+  })));
+
+  const sliders = el('div', { class: 'cmp-stress__sliders' }, [
+    el('label', { class: 'cmp-stress__slider' }, [
+      el('div', { class: 'cmp-stress__lbl' }, [el('span', { text: `${nameA} 电量` }), vA]),
+      rA,
+    ]),
+    el('label', { class: 'cmp-stress__slider' }, [
+      el('div', { class: 'cmp-stress__lbl' }, [el('span', { text: `${nameB} 电量` }), vB]),
+      rB,
+    ]),
+  ]);
+
+  function paint() {
+    const eA = Number(rA.value);
+    const eB = Number(rB.value);
+    vA.textContent = `${eA}%`;
+    vB.textContent = `${eB}%`;
+    out.innerHTML = '';
+
+    const sim = simulateDyadStress(A, B, eA, eB, DATA);
+    const banner = el('p', {
+      class: 'cmp-stress__banner',
+      text: eA < 30 && eB < 30
+        ? `高危提醒：双方同时处于低电量（${eA}% / ${eB}%），今晚最适合暂停重大决策与翻旧账，先恢复睡眠再谈问题。`
+        : sim.overallDelta === 0 && eA === 50 && eB === 50
+          ? '当前处于日常常态基准（50/50），点击上方一键预设或拖动滑杆开始冲突推演。'
+          : `总契合度相对常态变化：${sim.overallDelta > 0 ? '+' : ''}${sim.overallDelta} 分（${Number.isFinite(sim.base.overall) ? Math.round(sim.base.overall) : '—'} → ${Number.isFinite(sim.stressed.overall) ? Math.round(sim.stressed.overall) : '—'}）。`,
+    });
+    out.appendChild(banner);
+
+    if (sim.ecoDeltas.length) {
+      const grid = el('div', { class: 'cmp-stress__ecos' });
+      sim.ecoDeltas.forEach((d) => {
+        const cls = d.delta > 0.4 ? 'is-up' : d.delta < -0.4 ? 'is-down' : 'is-flat';
+        grid.appendChild(el('div', { class: `cmp-stress__eco ${cls}` }, [
+          el('span', { text: d.name }),
+          el('b', { text: `${Math.round(d.base)} → ${Math.round(d.stressed)} (${d.delta > 0 ? '+' : ''}${d.delta})` }),
+        ]));
+      });
+      out.appendChild(grid);
+    }
+
+    if (sim.newCollisions.length) {
+      const colBox = el('div', { class: 'cmp-stress__cols' }, [
+        el('div', { class: 'cmp-stress__colhead', text: `高压下新爆发的阴影碰撞（${sim.newCollisions.length} 处）` }),
+      ]);
+      sim.newCollisions.forEach((c) => {
+        colBox.appendChild(el('div', { class: 'cmp-stress__colitem' }, [
+          el('b', { text: `${c.severity === 'high' ? '⚠ ' : ''}${c.title}` }),
+          el('p', { text: c.guide || c.text }),
+        ]));
+      });
+      out.appendChild(colBox);
+    }
+    if (sim.resolvedCollisions.length) {
+      out.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: `该状态下缓解/解除的碰撞：${sim.resolvedCollisions.map((c) => c.title).join('、')}`,
+      }));
+    }
+  }
+
+  let stressTimer = 0;
+  const onSlide = () => {
+    clearTimeout(stressTimer);
+    stressTimer = setTimeout(paint, 50);
+  };
+  rA.addEventListener('input', onSlide);
+  rB.addEventListener('input', onSlide);
+
+  body.appendChild(presetRow);
+  body.appendChild(sliders);
+  body.appendChild(out);
+  det.appendChild(body);
+  paint();
+  return det;
+}
+
+/* ------------------------------------------------------------
    全维度双人逐项显微镜
    · 4 种视图：按 16 卷分组 / 高度同频 / 最大反差 / 黄金互补
    · 卷宗筛选 + 关键词搜索
@@ -1156,10 +1424,13 @@ function volTagOf(DATA, dim) {
   return Number.isFinite(n) && n > 0 ? `Vol.${n}` : '';
 }
 
+function volNum(v) {
+  const m = /\d+/.exec(String(v || ''));
+  return m ? Number(m[0]) : 99;
+}
+
 function volIndex(DATA, dim) {
-  const v = DATA.dimMap?.[dim]?.volume || '';
-  const n = Number(String(v).replace(/[^0-9]/g, ''));
-  return Number.isFinite(n) ? n : 99;
+  return volNum(DATA.dimMap?.[dim]?.volume);
 }
 
 /** 单维对比提示：一句人话 */
@@ -1292,7 +1563,7 @@ function microSection({ rows, A, B, DATA, nameA, nameB }) {
     if (!v) return;
     volSet.set(v, (volSet.get(v) || 0) + 1);
   });
-  const volSorted = Array.from(volSet.keys()).sort((x, y) => volIndex(DATA, x) - volIndex(DATA, y));
+  const volSorted = Array.from(volSet.keys()).sort((x, y) => volNum(x) - volNum(y));
 
   const select = el('select', { class: 'cmp-micro__select', 'aria-label': '卷宗筛选' });
   select.appendChild(el('option', { value: 'all', text: `全部卷宗 · ${valid.length} 维` }));

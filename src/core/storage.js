@@ -4,12 +4,16 @@
 
 const LS_KEY = 'human-atlas::state::v4';
 const LS_LEGACY_KEY = 'human-atlas::state::v3';
+const LS_PROFILES_INDEX = 'human-atlas::profiles::v1';
 const LS_THEME = 'human-atlas::theme';
 const LS_META = 'human-atlas::meta';
 const LS_PEERS = 'human-atlas::peers::v1';
 const LS_SCENARIO = 'human-atlas::activeScenario';
 const SS_PENDING_INVITE = 'human-atlas::pendingCompareInvite';
+const SS_PENDING_PAIR = 'human-atlas::pendingComparePair';
+const MAX_PROFILES = 6;
 export const SCHEMA_VERSION = '4.0';
+export const BUNDLE_SCHEMA_VERSION = '4.1';
 export const CODE_PREFIX = 'HA4-';
 export const LEGACY_PREFIX = 'HA3-';
 
@@ -37,6 +41,7 @@ function emptyState() {
     topValues: [],
     initialSnapshot: {},
     johariReplies: [],
+    notes: {},
     flags: {},
     telemetry: {},
   };
@@ -52,26 +57,46 @@ function safeParse(raw, fallback) {
 }
 
 /* ------------------------------------------------------------
-   基础读写
+   多档案槽位管理（default 沿用 LS_KEY 保持 100% 向后兼容）
    ------------------------------------------------------------ */
 
-export function load() {
-  if (typeof localStorage === 'undefined') return emptyState();
-  // v4 起换 key，但会尝试读取 v3 的存档并迁移（老用户不该因为加了 8 卷就丢进度）
-  let raw = localStorage.getItem(LS_KEY);
-  if (!raw) {
-    raw = localStorage.getItem(LS_LEGACY_KEY);
-     if (raw) localStorage.setItem(LS_KEY, raw);
-  }
-  const parsed = raw ? safeParse(raw, null) : null;
-  if (!parsed || typeof parsed !== 'object') return emptyState();
+function profileStorageKey(id) {
+  return !id || id === 'default' ? LS_KEY : `${LS_KEY}::p::${id}`;
+}
 
-  /* 先迁移（语义层），再做形状纠偏（结构层）—— 顺序不能反，
-     否则新版字段在被读到之前就被 sanitize 成默认值了。 */
+function readProfilesIndex() {
+  if (typeof localStorage === 'undefined') {
+    return { activeId: 'default', items: [{ id: 'default', label: '主档案', updatedAt: Date.now() }] };
+  }
+  const parsed = safeParse(localStorage.getItem(LS_PROFILES_INDEX), null);
+  const items = Array.isArray(parsed?.items)
+    ? parsed.items.filter((it) => it && typeof it.id === 'string' && it.id.trim())
+    : [];
+  if (!items.some((it) => it.id === 'default')) {
+    items.unshift({ id: 'default', label: '主档案', updatedAt: Date.now() });
+  }
+  const activeId = items.some((it) => it.id === parsed?.activeId) ? parsed.activeId : 'default';
+  return { activeId, items: items.slice(0, MAX_PROFILES) };
+}
+
+function writeProfilesIndex(index) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(LS_PROFILES_INDEX, JSON.stringify({
+      activeId: index.activeId || 'default',
+      items: (index.items || []).slice(0, MAX_PROFILES),
+    }));
+  } catch { /* ignore */ }
+}
+
+export function getActiveProfileId() {
+  return readProfilesIndex().activeId;
+}
+
+function sanitizeLoadedState(parsed) {
+  if (!parsed || typeof parsed !== 'object') return emptyState();
   const migrated = migrate({ ...emptyState(), ...parsed });
   const state = { ...emptyState(), ...migrated };
-
-  // 结构纠偏：任何字段形态不合规即重置为安全默认值
   if (!Array.isArray(state.completedVolumes)) state.completedVolumes = [];
   if (!state.inProgress || typeof state.inProgress !== 'object') state.inProgress = {};
   if (!state.answersByVolume || typeof state.answersByVolume !== 'object') state.answersByVolume = {};
@@ -79,12 +104,116 @@ export function load() {
   if (!Array.isArray(state.topValues)) state.topValues = [];
   if (!state.telemetry || typeof state.telemetry !== 'object') state.telemetry = {};
   if (!state.flags || typeof state.flags !== 'object') state.flags = {};
-
   state.completedVolumes = state.completedVolumes.filter((v) => ALL_VOLUMES.includes(v));
-  // 初印象快照与乔哈里好友回传：结构纠偏
   if (!state.initialSnapshot || typeof state.initialSnapshot !== 'object') state.initialSnapshot = {};
   if (!Array.isArray(state.johariReplies)) state.johariReplies = [];
+  if (!state.notes || typeof state.notes !== 'object' || Array.isArray(state.notes)) state.notes = {};
   return state;
+}
+
+function readSlotState(id) {
+  if (typeof localStorage === 'undefined') return emptyState();
+  const key = profileStorageKey(id);
+  let raw = localStorage.getItem(key);
+  if (!raw && (!id || id === 'default')) {
+    raw = localStorage.getItem(LS_LEGACY_KEY);
+    if (raw) {
+      try { localStorage.setItem(LS_KEY, raw); } catch { /* ignore */ }
+    }
+  }
+  const parsed = raw ? safeParse(raw, null) : null;
+  return sanitizeLoadedState(parsed);
+}
+
+export function loadProfileSummary(id) {
+  const idx = readProfilesIndex();
+  const meta = idx.items.find((it) => it.id === id) || { id, label: id === 'default' ? '主档案' : id, updatedAt: 0 };
+  const st = readSlotState(id);
+  const dimCount = Object.values(st.computedScores || {}).filter(Number.isFinite).length;
+  return {
+    id: meta.id,
+    label: meta.label,
+    updatedAt: st.updatedAt || meta.updatedAt || 0,
+    completedCount: (st.completedVolumes || []).length,
+    dimCount,
+    nickname: st.nickname || '',
+    active: idx.activeId === meta.id,
+    state: st,
+  };
+}
+
+export function listProfiles() {
+  const idx = readProfilesIndex();
+  return idx.items.map((it) => {
+    const s = loadProfileSummary(it.id);
+    const { state: _ignore, ...summary } = s;
+    void _ignore;
+    return summary;
+  });
+}
+
+export function createProfile(label = '访客档案') {
+  const idx = readProfilesIndex();
+  if (idx.items.length >= MAX_PROFILES) {
+    return { ok: false, error: `最多支持 ${MAX_PROFILES} 个本地档案槽` };
+  }
+  const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const cleanLabel = String(label || '').trim().slice(0, 12) || `访客 ${idx.items.length}`;
+  const entry = { id, label: cleanLabel, updatedAt: Date.now() };
+  idx.items.push(entry);
+  writeProfilesIndex(idx);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(profileStorageKey(id), JSON.stringify({ ...emptyState(), nickname: cleanLabel === '访客档案' ? '' : cleanLabel }));
+    }
+  } catch { /* ignore */ }
+  return { ok: true, profile: entry, profiles: listProfiles() };
+}
+
+export function renameProfile(id, label) {
+  const idx = readProfilesIndex();
+  const target = idx.items.find((it) => it.id === id);
+  if (!target) return { ok: false, error: '未找到档案槽' };
+  target.label = String(label || '').trim().slice(0, 12) || (id === 'default' ? '主档案' : target.label);
+  target.updatedAt = Date.now();
+  writeProfilesIndex(idx);
+  return { ok: true, profile: target, profiles: listProfiles() };
+}
+
+export function switchProfile(id) {
+  const idx = readProfilesIndex();
+  if (!idx.items.some((it) => it.id === id)) return { ok: false, error: '未找到目标档案槽' };
+  if (pendingState) {
+    const s = pendingState;
+    cancelPendingSave();
+    writeNow(s);
+  } else {
+    cancelPendingSave();
+  }
+  lastCore = '';
+  idx.activeId = id;
+  writeProfilesIndex(idx);
+  return { ok: true, activeId: id, state: readSlotState(id), profiles: listProfiles() };
+}
+
+export function deleteProfile(id) {
+  if (!id || id === 'default') return { ok: false, error: '默认主档案不可删除' };
+  const idx = readProfilesIndex();
+  if (idx.activeId === id) return { ok: false, error: '不能删除当前正在使用的档案，请先切换到其他档案' };
+  idx.items = idx.items.filter((it) => it.id !== id);
+  writeProfilesIndex(idx);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(profileStorageKey(id));
+  } catch { /* ignore */ }
+  return { ok: true, profiles: listProfiles() };
+}
+
+/* ------------------------------------------------------------
+   基础读写
+   ------------------------------------------------------------ */
+
+export function load() {
+  return readSlotState(getActiveProfileId());
 }
 
 /* ------------------------------------------------------------
@@ -97,20 +226,40 @@ export function load() {
    ------------------------------------------------------------ */
 
 let saveTimer = 0;
-let lastSerialized = '';
+let idleHandle = 0;
+let pendingState = null;
+let lastCore = '';
+
+function cancelPendingSave() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (idleHandle) {
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idleHandle);
+    else clearTimeout(idleHandle);
+    idleHandle = 0;
+  }
+  pendingState = null;
+}
 
 function serialize(state) {
-  // answersByVolume / telemetry 是对象，键序由写入顺序决定，
-  // 同一份 state 的两次 stringify 结果稳定，因此可以直接比字符串。
   return JSON.stringify(state);
 }
 
 function writeNow(state) {
-  const payload = serialize(state);
-  if (payload === lastSerialized) return;
+  const activeId = getActiveProfileId();
+  const key = profileStorageKey(activeId);
+  const taggedCore = `${activeId}:${serialize({ ...state, updatedAt: 0 })}`;
+  if (taggedCore === lastCore) return;
+  state.updatedAt = Date.now();
   try {
-    localStorage.setItem(LS_KEY, payload);
-    lastSerialized = payload;
+    localStorage.setItem(key, serialize(state));
+    lastCore = taggedCore;
+    const idx = readProfilesIndex();
+    const hit = idx.items.find((it) => it.id === activeId);
+    if (hit) {
+      hit.updatedAt = state.updatedAt;
+      writeProfilesIndex(idx);
+    }
   } catch (err) {
     console.warn('[storage] 写入失败', err);
   }
@@ -118,34 +267,52 @@ function writeNow(state) {
 
 export function save(state, { immediate = false } = {}) {
   if (typeof localStorage === 'undefined') return state;
-  state.updatedAt = Date.now();
-
-  clearTimeout(saveTimer);
+  cancelPendingSave();
 
   if (immediate) {
     writeNow(state);
     return state;
   }
 
+  pendingState = state;
   // 空闲时再写：滚动、输入、过渡动画期间不阻塞主线程
-  const idle = typeof requestIdleCallback === 'function'
-    ? requestIdleCallback
-    : (fn) => setTimeout(fn, 60);
-
   saveTimer = setTimeout(() => {
-    idle(() => writeNow(state), { timeout: 400 });
+    saveTimer = 0;
+    const flush = () => {
+      idleHandle = 0;
+      if (!pendingState) return;
+      const s = pendingState;
+      pendingState = null;
+      writeNow(s);
+    };
+    if (typeof requestIdleCallback === 'function') {
+      idleHandle = requestIdleCallback(flush, { timeout: 400 });
+    } else {
+      idleHandle = setTimeout(flush, 60);
+    }
   }, 160);
 
   return state;
 }
 
-export function reset() {
-  clearTimeout(saveTimer);
-  saveTimer = 0;
-  lastSerialized = '';
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => {
+    if (!pendingState) return;
+    const s = pendingState;
+    cancelPendingSave();
+    writeNow(s);
+  });
+}
+
+export function reset({ keepMeta = false } = {}) {
+  cancelPendingSave();
+  lastCore = '';
   if (typeof localStorage === 'undefined') return emptyState();
-  localStorage.removeItem(LS_KEY);
-  localStorage.removeItem(LS_META);
+  const activeId = getActiveProfileId();
+  try {
+    localStorage.removeItem(profileStorageKey(activeId));
+    if (activeId === 'default' && !keepMeta) localStorage.removeItem(LS_META);
+  } catch { /* ignore */ }
   return emptyState();
 }
 
@@ -172,19 +339,169 @@ export function loadTheme() {
 
 export function saveTheme(theme) {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(LS_THEME, theme);
+  try { localStorage.setItem(LS_THEME, theme); } catch { /* ignore */ }
 }
 
 export function loadMeta() {
-  if (typeof localStorage === 'undefined') return { archives: [] };
-  return safeParse(localStorage.getItem(LS_META), { archives: [] });
+  if (typeof localStorage === 'undefined') return { archives: [], experiments: [] };
+  const parsed = safeParse(localStorage.getItem(LS_META), null);
+  const base = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    ...base,
+    archives: Array.isArray(base.archives) ? base.archives : [],
+    experiments: Array.isArray(base.experiments) ? base.experiments : [],
+  };
 }
 
 export function saveMeta(meta) {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(LS_META, JSON.stringify(meta));
+    const safe = {
+      ...(meta && typeof meta === 'object' ? meta : {}),
+      archives: Array.isArray(meta?.archives) ? meta.archives : [],
+      experiments: Array.isArray(meta?.experiments) ? meta.experiments : [],
+    };
+    localStorage.setItem(LS_META, JSON.stringify(safe));
   } catch { /* ignore */ }
+}
+
+const MAX_TIMELINE_ARCHIVES = 24;
+const MAX_EXPERIMENT_NOTE = 140;
+
+function formatStampYm(ts) {
+  const d = Number.isFinite(ts) && ts > 0 ? new Date(ts) : new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function compactFiniteScores(scores = {}, dimOrder = []) {
+  const out = {};
+  const keys = dimOrder.length ? dimOrder : Object.keys(scores || {});
+  for (const d of keys) {
+    const v = scores?.[d];
+    if (Number.isFinite(v)) out[d] = Math.round(v * 10) / 10;
+  }
+  return out;
+}
+
+function capTimelineArchives(list, keepId = '') {
+  const sorted = [...list].sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+  if (sorted.length <= MAX_TIMELINE_ARCHIVES) return sorted;
+  const trimmed = sorted.slice(-MAX_TIMELINE_ARCHIVES);
+  if (keepId && !trimmed.some((x) => x && x.id === keepId)) {
+    const target = sorted.find((x) => x && x.id === keepId);
+    if (target) trimmed[0] = target;
+    trimmed.sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+  }
+  return trimmed;
+}
+
+/** 主动封存此刻档案快照至时间胶囊库（最多保留 24 条，独立存于 LS_META） */
+export function saveTimelineSnapshot(state, dimOrder = [], { tag = '', note = '', archetype = '' } = {}) {
+  const scores = compactFiniteScores(state?.computedScores || {}, dimOrder);
+  if (!Object.keys(scores).length) return { ok: false, error: '当前没有可封存的维度分数' };
+  const now = Date.now();
+  const stamp = formatStampYm(now);
+  const code = encodeSoulCode(state || {}, dimOrder);
+  const entry = {
+    id: `tl_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    tag: String(tag || '').trim().slice(0, 16) || `快照 ${stamp}`,
+    note: String(note || '').trim().slice(0, 60),
+    savedAt: now,
+    stamp,
+    code,
+    archetype: String(archetype || '').trim().slice(0, 24),
+    maskIndex: Number.isFinite(state?.maskIndex) ? Math.round(state.maskIndex * 10) / 10 : null,
+    completedCount: (state?.completedVolumes || []).length,
+    scores,
+  };
+  const meta = loadMeta();
+  const archives = capTimelineArchives([...meta.archives, entry], entry.id);
+  saveMeta({ ...meta, archives });
+  return { ok: true, entry, archives };
+}
+
+/** 将外部粘贴的历史 HA4- / HA3- 码收进时间胶囊库 */
+export function importCodeToTimeline(code, dimOrder = [], { tag = '', note = '', archetype = '' } = {}) {
+  const cleanCode = String(code || '').replace(/\s+/g, '');
+  const dec = decodeSoulCode(cleanCode, dimOrder);
+  if (!dec.ok) return { ok: false, error: dec.error || '存档码无法解析' };
+  const savedAt = Number.isFinite(dec.state.createdAt) ? dec.state.createdAt : Date.now();
+  const stamp = dec.state.stamp || formatStampYm(savedAt);
+  const scores = compactFiniteScores(dec.state.computedScores || {}, dimOrder);
+  const meta = loadMeta();
+  const existIdx = meta.archives.findIndex((x) => x && x.code === cleanCode);
+  const entry = {
+    id: existIdx >= 0 ? meta.archives[existIdx].id : `tl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    tag: String(tag || '').trim().slice(0, 16) || (existIdx >= 0 ? meta.archives[existIdx].tag : stamp),
+    note: String(note || '').trim().slice(0, 60) || (existIdx >= 0 ? meta.archives[existIdx].note : ''),
+    savedAt: existIdx >= 0 ? (meta.archives[existIdx].savedAt || savedAt) : savedAt,
+    stamp,
+    code: cleanCode,
+    archetype: String(archetype || (existIdx >= 0 ? meta.archives[existIdx].archetype : '') || '').trim().slice(0, 24),
+    maskIndex: Number.isFinite(dec.state.maskIndex) ? dec.state.maskIndex : null,
+    completedCount: (dec.state.completedVolumes || []).length,
+    scores,
+  };
+  const nextList = [...meta.archives];
+  if (existIdx >= 0) nextList[existIdx] = entry;
+  else nextList.push(entry);
+  const archives = capTimelineArchives(nextList, entry.id);
+  saveMeta({ ...meta, archives });
+  return { ok: true, entry, archives, updated: existIdx >= 0 };
+}
+
+export function removeTimelineSnapshot(id) {
+  const meta = loadMeta();
+  const archives = meta.archives.filter((x) => x && x.id !== id);
+  saveMeta({ ...meta, archives });
+  return archives;
+}
+
+/* ------------------------------------------------------------
+   30 天炼金微实验本（独立存于 LS_META.experiments，热路径零增长）
+   ------------------------------------------------------------ */
+
+const EXP_STATUSES = new Set(['active', 'kept', 'revised']);
+
+export function loadExperiments() {
+  return loadMeta().experiments;
+}
+
+export function upsertExperiment(item = {}) {
+  const tip = String(item.tip || '').trim();
+  const title = String(item.title || '').trim().slice(0, 40) || '炼金微实验';
+  if (!tip) return { ok: false, error: '实验内容不能为空' };
+  const meta = loadMeta();
+  const now = Date.now();
+  const list = [...meta.experiments];
+  const byId = item.id ? list.findIndex((x) => x && x.id === item.id) : -1;
+  const byTip = byId < 0 ? list.findIndex((x) => x && String(x.tip || '').trim() === tip) : -1;
+  const idx = byId >= 0 ? byId : byTip;
+  const status = EXP_STATUSES.has(item.status) ? item.status : (idx >= 0 ? list[idx].status : 'active');
+  const entry = {
+    id: idx >= 0 ? list[idx].id : `exp_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    source: String(item.source || (idx >= 0 ? list[idx].source : '报告')).trim().slice(0, 20),
+    title,
+    tip: tip.slice(0, 240),
+    status,
+    note: item.note !== undefined
+      ? String(item.note || '').trim().slice(0, MAX_EXPERIMENT_NOTE)
+      : (idx >= 0 ? String(list[idx].note || '') : ''),
+    createdAt: idx >= 0 ? (list[idx].createdAt || now) : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) list[idx] = entry;
+  else list.unshift(entry);
+  const experiments = list.slice(0, 60);
+  saveMeta({ ...meta, experiments });
+  return { ok: true, entry, experiments, duplicate: byTip >= 0 && byId < 0 };
+}
+
+export function removeExperiment(id) {
+  const meta = loadMeta();
+  const experiments = meta.experiments.filter((x) => x && x.id !== id);
+  saveMeta({ ...meta, experiments });
+  return experiments;
 }
 
 /* ------------------------------------------------------------
@@ -338,11 +655,15 @@ function decodeHA3(payload, dimOrder) {
       inProgress: {},
       answersByVolume: {},
       computedScores,
+      zScores: {},
       maskIndex: bytes[2] === 255 ? null : bytes[2],
+      maskDetail: null,
+      pressureStyle: null,
       topValues: [bytes[3], bytes[4], bytes[5]]
         .filter((i) => i !== 255 && i < VALUE_IDS.length)
         .map((i) => VALUE_IDS[i]),
       initialSnapshot: {},
+      johariReplies: [],
       flags: {},
       telemetry: {},
       imported: true,
@@ -407,11 +728,15 @@ export function decodeSoulCode(code, dimOrder = []) {
       inProgress: {},
       answersByVolume: {},
       computedScores,
+      zScores: {},
       maskIndex: bytes[5] === 255 ? null : bytes[5],
+      maskDetail: null,
+      pressureStyle: null,
       topValues: [bytes[6], bytes[7], bytes[8]]
         .filter((i) => i !== 255 && i < VALUE_IDS.length)
         .map((i) => VALUE_IDS[i]),
       initialSnapshot: {},
+      johariReplies: [],
       flags: {},
       telemetry: {},
       imported: true,
@@ -434,6 +759,123 @@ export function exportJSON(state) {
     null,
     2,
   );
+}
+
+/** 剥离可能意外混入的敏感键（如 BYOK API Key / 私人便签） */
+function stripSensitiveKeys(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(stripSensitiveKeys);
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (/^(byok|apiKey|api_key|authorization|notes)$/i.test(k)) continue;
+    out[k] = (v && typeof v === 'object') ? stripSensitiveKeys(v) : v;
+  }
+  return out;
+}
+
+/**
+ * 全量档案馆备份包（schema 4.1）：打包 state + meta（时光库与炼金实验本）+ peers（关系簿）。
+ * 严禁包含任何 BYOK API Key 或私人 notes。
+ */
+export function exportFullBundle(state) {
+  const safeState = stripSensitiveKeys(state || emptyState());
+  const safeMeta = stripSensitiveKeys(loadMeta());
+  const safePeers = stripSensitiveKeys(loadSavedPeers());
+  return JSON.stringify(
+    {
+      app: 'human-atlas',
+      schema: BUNDLE_SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      state: safeState,
+      meta: safeMeta,
+      peers: safePeers,
+    },
+    null,
+    2,
+  );
+}
+
+/**
+ * 解析并选择性合并全量备份包（100% 向后兼容 schema 4.0 纯 state JSON）。
+ */
+export function importFullBundle(text, currentState = null, { includeState = true, includePeers = true, includeMeta = true } = {}) {
+  const parsed = safeParse(text, null);
+  if (!parsed || typeof parsed !== 'object') return { ok: false, error: 'JSON 解析失败' };
+  const incomingState = parsed.state ?? parsed;
+  if (!incomingState || typeof incomingState !== 'object' || !incomingState.version) {
+    return { ok: false, error: '不是有效的图谱备份文件' };
+  }
+
+  const schema = String(parsed.schema || incomingState.version || SCHEMA_VERSION);
+  const cleanIncoming = sanitizeLoadedState(stripSensitiveKeys(incomingState));
+  const nextState = includeState
+    ? mergeImportedState(currentState || emptyState(), cleanIncoming)
+    : (currentState || emptyState());
+
+  const hasPeers = Array.isArray(parsed.peers) && parsed.peers.length > 0;
+  let mergedPeers = 0;
+  if (includePeers && hasPeers) {
+    const existing = loadSavedPeers();
+    const byCode = new Map(existing.map((p) => [p.code, p]));
+    for (const p of parsed.peers) {
+      if (!p || typeof p.code !== 'string' || !/^HA[34]-/i.test(p.code.trim())) continue;
+      const cc = p.code.replace(/\s+/g, '');
+      if (!byCode.has(cc)) {
+        byCode.set(cc, {
+          id: String(p.id || `peer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
+          name: String(p.name || '未署名').trim().slice(0, 12),
+          relation: String(p.relation || '朋友').trim().slice(0, 8),
+          code: cc,
+          updatedAt: Number(p.updatedAt) || Date.now(),
+        });
+        mergedPeers += 1;
+      }
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LS_PEERS, JSON.stringify(Array.from(byCode.values()).slice(0, 24)));
+      }
+    } catch { /* ignore */ }
+  }
+
+  const incomingArchives = Array.isArray(parsed.meta?.archives) ? parsed.meta.archives : [];
+  const incomingExps = Array.isArray(parsed.meta?.experiments) ? parsed.meta.experiments : [];
+  const hasMeta = incomingArchives.length > 0 || incomingExps.length > 0;
+  let mergedArchives = 0;
+  let mergedExperiments = 0;
+  if (includeMeta && hasMeta) {
+    const curMeta = loadMeta();
+    const archMap = new Map(curMeta.archives.map((a) => [a.code || a.id, a]));
+    for (const a of incomingArchives) {
+      if (!a || typeof a !== 'object' || !(a.code || a.id)) continue;
+      const k = a.code || a.id;
+      if (!archMap.has(k)) { archMap.set(k, stripSensitiveKeys(a)); mergedArchives += 1; }
+    }
+    const expMap = new Map(curMeta.experiments.map((e) => [String(e.tip || e.id || '').trim(), e]));
+    for (const e of incomingExps) {
+      if (!e || typeof e !== 'object' || !e.tip) continue;
+      const k = String(e.tip).trim();
+      if (!expMap.has(k)) { expMap.set(k, stripSensitiveKeys(e)); mergedExperiments += 1; }
+    }
+    saveMeta({
+      ...curMeta,
+      archives: Array.from(archMap.values())
+        .sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0))
+        .slice(-MAX_TIMELINE_ARCHIVES),
+      experiments: Array.from(expMap.values()).slice(0, 60),
+    });
+  }
+
+  return {
+    ok: true,
+    schema,
+    state: nextState,
+    hasPeers,
+    hasMeta,
+    mergedPeers,
+    mergedArchives,
+    mergedExperiments,
+  };
 }
 
 export function importJSON(text) {
@@ -489,6 +931,11 @@ export function mergeImportedState(currentState, importedState) {
   merged.johariReplies = Array.from(replyMap.values());
   merged.computedScores = { ...(incoming.computedScores || {}), ...(base.computedScores || {}) };
   merged.zScores = { ...(incoming.zScores || {}), ...(base.zScores || {}) };
+  const nextNotes = { ...(incoming.notes && typeof incoming.notes === 'object' ? incoming.notes : {}) };
+  for (const [k, v] of Object.entries(base.notes && typeof base.notes === 'object' ? base.notes : {})) {
+    if (typeof v === 'string' && v.trim()) nextNotes[k] = v;
+  }
+  merged.notes = nextNotes;
   merged.nickname = base.nickname || incoming.nickname || '';
   merged.maskIndex = Number.isFinite(base.maskIndex)
     ? base.maskIndex
@@ -605,6 +1052,11 @@ export function retakeVolume(state, volumeId, dimIds = null) {
       if (state.zScores) delete state.zScores[d];
     }
   }
+  if (volumeId === 'vol4') state.topValues = [];
+  if (volumeId === 'vol8') {
+    state.pressureStyle = null;
+    state.maskDetail = null;
+  }
   return state;
 }
 
@@ -704,6 +1156,39 @@ export function clearPendingCompareInvite() {
   try {
     if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SS_PENDING_INVITE);
   } catch { /* ignore */ }
+}
+
+/** 群像矩阵点击穿透 → 双人对比室临时交接 A/B 存档码（仅 sessionStorage，不污染 URL） */
+export function savePendingComparePair(codeA, codeB, nameA = '', nameB = '') {
+  const cA = String(codeA || '').replace(/\s+/g, '');
+  const cB = String(codeB || '').replace(/\s+/g, '');
+  if (!/^HA[34]-/i.test(cA) || !/^HA[34]-/i.test(cB)) return false;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(SS_PENDING_PAIR, JSON.stringify({
+        codeA: cA,
+        codeB: cB,
+        nameA: String(nameA || '').trim().slice(0, 12),
+        nameB: String(nameB || '').trim().slice(0, 12),
+        at: Date.now(),
+      }));
+      return true;
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
+export function consumePendingComparePair() {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(SS_PENDING_PAIR);
+    sessionStorage.removeItem(SS_PENDING_PAIR);
+    const obj = raw ? JSON.parse(raw) : null;
+    if (!obj || !/^HA[34]-/i.test(obj.codeA || '') || !/^HA[34]-/i.test(obj.codeB || '')) return null;
+    return obj;
+  } catch {
+    return null;
+  }
 }
 
 /** 情境导诊台：记录当前用户选中的通关路线 id（纯本地偏好） */

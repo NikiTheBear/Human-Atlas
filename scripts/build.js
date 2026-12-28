@@ -125,8 +125,25 @@ if (fs.existsSync(single)) {
   fs.copyFileSync(path.join(DIST, 'index.html'), path.join(DIST, '404.html'));
   const swSrc = path.join(ROOT, 'sw.js');
   if (fs.existsSync(swSrc)) {
-    const buildTag = hash8(fs.readFileSync(path.join(DIST, 'index.html')));
-    const swOut = fs.readFileSync(swSrc, 'utf8').replace(/__BUILD_HASH__/g, buildTag);
+    const distIndex = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8');
+    const buildTag = hash8(Buffer.from(distIndex, 'utf8'));
+    const precacheSet = new Set([
+      './',
+      './index.html',
+      './manifest.webmanifest',
+      './icon.svg',
+    ]);
+    for (const m of distIndex.matchAll(/(?:href|src)="((?!https?:|data:|#)[^"]+\.(?:css|js|mjs)\?v=[a-f0-9]+)"/g)) {
+      precacheSet.add(`./${m[1].replace(/^\.\//, '')}`);
+    }
+    for (const [abs, v] of esmHashes.entries()) {
+      const rel = path.relative(DIST, abs).split(path.sep).join('/');
+      precacheSet.add(`./${rel}?v=${v}`);
+    }
+    const precacheUrls = Array.from(precacheSet);
+    const swOut = fs.readFileSync(swSrc, 'utf8')
+      .replace(/__BUILD_HASH__/g, buildTag)
+      .replace(/\/\* __PRECACHE_URLS__ \*\/ \[[\s\S]*?\]/, () => JSON.stringify(precacheUrls, null, 2));
     fs.writeFileSync(path.join(DIST, 'sw.js'), swOut, 'utf8');
   }
   console.log(`[build] 资源指纹：${n1} 个 css/js + ${esmHashes.size} 个 ESM 模块已加 ?v=`);

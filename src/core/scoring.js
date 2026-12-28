@@ -685,11 +685,6 @@ export const CORE_VALUE_KEYS = [
  * 编码时全变成 255 → 存档码里的价值金字塔永远是空的。
  */
 export function extractTopValues(state, DATA) {
-  if (Array.isArray(state.topValues) && state.topValues.length) {
-    const clean = state.topValues.filter((k) => CORE_VALUE_KEYS.includes(k));
-    if (clean.length) return clean.slice(0, 3);
-  }
-
   const out = [];
   for (const volId of Object.keys(DATA.volumes)) {
     for (const q of DATA.volumes[volId].questions || []) {
@@ -705,7 +700,13 @@ export function extractTopValues(state, DATA) {
       });
     }
   }
-  return out.slice(0, 3);
+  if (out.length) return out.slice(0, 3);
+
+  if (Array.isArray(state.topValues) && state.topValues.length) {
+    const clean = state.topValues.filter((k) => CORE_VALUE_KEYS.includes(k));
+    if (clean.length) return clean.slice(0, 3);
+  }
+  return [];
 }
 
 export function pressureStyle(state, DATA) {
@@ -735,7 +736,7 @@ export function pressureStyle(state, DATA) {
    汇总：全局池一次算完
    ------------------------------------------------------------ */
 
-export function computeAll(state, DATA) {
+export function computeAll(state, DATA, opts = {}) {
   const dimOrder = DATA.dimensions.dims.map((d) => d.id);
   const valid = new Set(dimOrder);
   const dimHomeMap = Object.fromEntries(
@@ -754,15 +755,22 @@ export function computeAll(state, DATA) {
     zScores[d] = Number.isFinite(pool.zScores[d]) ? pool.zScores[d] : null;
   }
 
-  // 逐卷分数保留，仅供单卷报告与图表使用
+  // 逐卷分数默认跳过（按需启用），避免每次全量重算额外跑 16 遍 scorePool
   const perVolume = {};
-  for (const volId of Object.keys(DATA.volumes)) {
-    perVolume[volId] = scorePool(state, questionsOfVolume(DATA, volId), { validDimSet: valid });
+  if (opts?.includePerVolume === true) {
+    for (const volId of Object.keys(DATA.volumes)) {
+      perVolume[volId] = scorePool(state, questionsOfVolume(DATA, volId), { validDimSet: valid });
+    }
   }
 
   const evidence = {};
   for (const d of dimOrder) {
     evidence[d] = Number.isFinite(pool.evidence?.[d]) ? pool.evidence[d] : 0;
+  }
+
+  const counts = {};
+  for (const d of dimOrder) {
+    counts[d] = Number.isFinite(pool.counts?.[d]) ? pool.counts[d] : 0;
   }
 
   const mask = maskIndex(state, DATA);
@@ -772,7 +780,8 @@ export function computeAll(state, DATA) {
   return {
     scores,
     zScores,
-    evidence, 
+    evidence,
+    counts,
     perVolume,
     dimOrder,
     mask,
@@ -782,6 +791,160 @@ export function computeAll(state, DATA) {
     userStd: pool.std,
     answeredCount: Object.keys(scores).filter((d) => Number.isFinite(scores[d])).length,
   };
+}
+
+function formatTraceChoice(q, value) {
+  if (!q || value === undefined || value === null) return '—';
+  if (q.type === 'stealth_scale') {
+    const n = clamp(Number(value) || 4, 1, 7);
+    return `量表 ${n}/7（${n >= 4 ? (q.scale?.right || '偏右') : (q.scale?.left || '偏左')}）`;
+  }
+  if (q.type === 'budget_100') {
+    const map = typeof value === 'object' ? value : {};
+    const parts = (q.items || [])
+      .map((it) => ({ label: it.label || it.key, pts: Number(map[it.key] ?? 0) }))
+      .filter((x) => x.pts > 0)
+      .sort((a, b) => b.pts - a.pts);
+    return parts.length ? parts.slice(0, 4).map((x) => `${x.label} ${x.pts}`).join(' · ') : '未分配';
+  }
+  if (q.type === 'pyramid_top3') {
+    const arr = Array.isArray(value) ? value : [];
+    return arr.slice(0, 3)
+      .map((k, i) => `${i + 1}.${(q.values || []).find((v) => v.key === k)?.label || k}`)
+      .join(' → ') || '—';
+  }
+  const opt = (q.options || []).find((o) => o.key === value);
+  return opt ? `${opt.key}. ${opt.text}` : String(value);
+}
+
+/**
+ * 原题证据溯源：反演本机已作答题目中，哪些题把某维度推向当前分数。
+ * 严格排除草稿题（rec.draft），逻辑与 scorePool() 保持同源。
+ */
+export function traceDimensionEvidence(state, DATA, dimId, { limit = 5 } = {}) {
+  if (!dimId || !state || !DATA?.volumes) return [];
+  const dimOrder = (DATA.dimOrder && DATA.dimOrder.length)
+    ? DATA.dimOrder
+    : (DATA.dimensions?.dims || []).map((d) => d.id);
+  const validDimSet = new Set(dimOrder);
+  if (validDimSet.size && !validDimSet.has(dimId)) return [];
+
+  const dimHomeMap = Object.fromEntries(
+    (DATA.dimensions?.dims || []).filter((d) => d.volume).map((d) => [d.id, d.volume]),
+  );
+  const homeVol = dimHomeMap[dimId] || null;
+  const rows = [];
+  let totalWeight = 0;
+
+  for (const q of allQuestions(DATA)) {
+    const qVol = q.volume_id ?? q.volumeId;
+    const rec = state.answersByVolume?.[qVol]?.[q.id];
+    if (!rec || rec.draft || rec.value === undefined || rec.value === null) continue;
+
+    const tele = state.telemetry?.[q.id] || rec;
+    const baseW = Number(q.weight) || TYPE_WEIGHT[q.type] || 1;
+    const qWeight = isBlindPick(q, tele) ? baseW * 0.4 : baseW;
+
+    let qW = 0;
+    let qImpact = 0;
+
+    if (q.type === 'budget_100') {
+      const items = q.items || [];
+      const map = typeof rec.value === 'object' ? rec.value : {};
+      const N = Math.max(2, items.length);
+      const groups = new Map();
+      const effectOnly = [];
+
+      for (const item of items) {
+        if (!item.dim || (validDimSet.size && !validDimSet.has(item.dim))) {
+          if (item.effects && Object.keys(item.effects).length) effectOnly.push(item);
+          continue;
+        }
+        let g = groups.get(item.dim);
+        if (!g) {
+          g = { dim: item.dim, keys: [], effects: {}, polarity: 1 };
+          groups.set(item.dim, g);
+        }
+        g.keys.push(item.key);
+        if (item.reverse === true || item.polarity === -1) g.polarity = -1;
+        else if (item.polarity === 1) g.polarity = 1;
+        else if (Number(item.gain) < 0) g.polarity = -1;
+        for (const [d, f] of Object.entries(item.effects || {})) {
+          if (validDimSet.size && !validDimSet.has(d)) continue;
+          const factor = Number(f) || 0;
+          if (Math.abs(factor) > Math.abs(g.effects[d] || 0)) g.effects[d] = factor;
+        }
+      }
+
+      const effW = qWeight * 1.3;
+      for (const g of groups.values()) {
+        const pts = g.keys.reduce((a, k) => a + Number(map[k] ?? 0), 0);
+        const expected = (100 * g.keys.length) / N;
+        const centered = scoreBudgetItem(pts, N, g.polarity, expected);
+        if (g.dim === dimId) {
+          qW += effW;
+          qImpact += effW * centered;
+        }
+        const factor = Number(g.effects[dimId]) || 0;
+        if (factor) {
+          const fw = effW * Math.abs(factor);
+          qW += fw;
+          qImpact += fw * centered * (factor < 0 ? -1 : 1);
+        }
+      }
+
+      for (const item of effectOnly) {
+        const factor = Number(item.effects?.[dimId]) || 0;
+        if (!factor) continue;
+        const pts = Number(map[item.key] ?? 0);
+        const centered = scoreBudgetItem(pts, N, 1, 100 / N);
+        const fw = effW * Math.abs(factor);
+        qW += fw;
+        qImpact += fw * centered * (factor < 0 ? -1 : 1);
+      }
+    } else {
+      const dims = getQuestionDims(q, validDimSet);
+      if (!dims.includes(dimId)) continue;
+      const range = questionRange(q, dimId);
+      if (!range || !(range.hi > range.lo)) continue;
+      const contrib = answerContributions(q, rec.value);
+      const center = Number.isFinite(range.center) ? range.center : (range.hi + range.lo) / 2;
+      const half = Math.max(center - range.lo, range.hi - center) || (range.hi - range.lo) / 2;
+      const raw = Number(contrib[dimId] ?? 0);
+      const centered = clamp((raw - center) / half, -1, 1);
+      qW = qWeight * clamp(range.hi - range.lo, 0.4, 4);
+      qImpact = qW * centered;
+    }
+
+    if (!(qW > 0) || !Number.isFinite(qImpact)) continue;
+    const centeredNet = clamp(qImpact / qW, -1, 1);
+    totalWeight += qW;
+    rows.push({
+      qid: q.id,
+      volId: qVol,
+      volTitle: DATA.volumes[qVol]?.title || qVol,
+      prompt: String(q.prompt || '').slice(0, 120),
+      choiceText: formatTraceChoice(q, rec.value),
+      centered: round(centeredNet, 3),
+      dimWeight: round(qW, 2),
+      absImpact: Math.abs(qImpact),
+      direction: centeredNet > 0.05 ? 'up' : (centeredNet < -0.05 ? 'down' : 'neutral'),
+      ms: Number(tele?.ms ?? rec.ms) || 0,
+      changes: Number(tele?.changes ?? rec.changes) || 0,
+      isHomeVol: !homeVol || homeVol === qVol,
+    });
+  }
+
+  return rows
+    .sort((a, b) => (b.absImpact - a.absImpact) || (b.dimWeight - a.dimWeight))
+    .slice(0, Math.max(1, limit))
+    .map(({ absImpact, ...rest }) => {
+      void absImpact;
+      return {
+        ...rest,
+        sharePct: totalWeight > 0 ? round((rest.dimWeight / totalWeight) * 100, 1) : 0,
+      };
+    });
 }
 
 export function normalizeScores(raw, dimOrder) {

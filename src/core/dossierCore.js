@@ -70,6 +70,78 @@ export const BYOK_FOCUS_TEMPLATES = [
   },
 ];
 
+export const BYOK_SCOPE_TEMPLATES = {
+  solo: BYOK_FOCUS_TEMPLATES,
+  compare: [
+    {
+      id: 'cmp_deescalate',
+      label: '冲突降噪脚本',
+      prompt: '请聚焦我们最容易爆发冷战或争执的触发点：写出一段逐句可说的降噪对话脚本（包括何时暂停、怎么确认对方不是在攻击、怎么回到具体需求）。',
+    },
+    {
+      id: 'cmp_protocol',
+      label: '长期相处协议',
+      prompt: '请基于我们的核心共振与互补带，起草一份 3 条可落地、30 天可验收的「相处分工与边界协议」，并写明各自的恢复空间需求。',
+    },
+    {
+      id: 'cmp_projection',
+      label: '投射滤镜校准',
+      prompt: '请帮我核对我在关系里最容易给对方贴错的标签或过度脑补的意图，给出 2 句不带指责的日常核对问题。',
+    },
+  ],
+  projection: [
+    {
+      id: 'proj_blind',
+      label: '投射盲区拆解',
+      prompt: '请结合投射偏差 Top 6，分析我高估或低估了对方什么，这折射了我自己在关系中的哪一种期待或防御？',
+    },
+    {
+      id: 'proj_scene',
+      label: '误会现场重演',
+      prompt: '请还原一个最容易因这份误读而发生的日常微场景，并对比「按我以为的 TA 应对」vs「按真实 TA 应对」两种截然不同的结果。',
+    },
+    {
+      id: 'proj_check',
+      label: '现实校验实验',
+      prompt: '请给我 2 句可直接开口核对的温柔问句，以及 2 条 14 天内验证 TA 真实需求边界的观察指标。',
+    },
+  ],
+  squad: [
+    {
+      id: 'sq_power',
+      label: '隐形分工与权力',
+      prompt: '请剖析这支小队里明面推进者、隐形操盘手与情绪调温垫分别是谁，以及哪种未被说出的功劳分配最容易引发倦怠。',
+    },
+    {
+      id: 'sq_icebreak',
+      label: '最低分组合破冰',
+      prompt: '请针对缘分分最低的一对成员，还原一个最可能卡死的协作场景，并指定队伍里最合适的中间人与具体协调步骤。',
+    },
+    {
+      id: 'sq_system',
+      label: '共同短板制度兜底',
+      prompt: '请围绕小队共同短板缺口，设计 2 条不靠自觉、靠明确流程或轮值表就能兜底的制度安排。',
+    },
+  ],
+  johari: [
+    {
+      id: 'jh_blind',
+      label: '盲区行为反照',
+      prompt: '请深入剖析我乔哈里窗里的「盲区」：别人高频看见但我自己低估或未察觉的特质，可能在哪些具体微动作里显影出来？',
+    },
+    {
+      id: 'jh_mask',
+      label: '情境面具切换剖析',
+      prompt: '请结合不同关系圈好友之间的分歧榜，剖析我在不同人面前切换面具的底层动机——我在分别保护什么、又在压抑什么？',
+    },
+    {
+      id: 'jh_hidden',
+      label: '隐藏区表达实验',
+      prompt: '请针对我的「隐藏区」（我心里很强但别人没看见的部分），设计 2 条安全、低成本的 14 天公开表达微实验。',
+    },
+  ],
+};
+
 function sanitizePromptText(text) {
   return String(text ?? '')
     .replace(/\bundefined\b/g, '—')
@@ -441,6 +513,7 @@ export function buildComparePrompt(payload = {}) {
     dimMap = {},
     isProjection = false,
     projectionDiffs = null,
+    scene = '',
     focusQuestion = '',
   } = payload;
 
@@ -456,10 +529,11 @@ export function buildComparePrompt(payload = {}) {
   L.push('');
   L.push('## 合盘总览');
   L.push(`- 对比双方：${nameA} × ${nameB}${isProjection ? '（投射对照模式）' : ''}`);
+  if (scene) L.push(`- 关系阶段场景：${scene}`);
   L.push(`- 总契合度：${Number.isFinite(res.overall) ? round(res.overall, 1) : '—'}（${res.grade?.name || '—'} · ${res.grade?.id || '—'} 级；参照：克隆人上限 81.1 / A 级 ≥75 为黄金高配）`);
   L.push(`- 可比维度：${(res.dims || []).length} 维 · 交汇范围：${res.isExpressPair ? '极速速写' : `${(res.common || []).length} 卷`}`);
-  if (res.sync) L.push(`- 价值观共振：${round(res.sync.value, 1)}（覆盖 ${res.sync.count} 维）`);
-  if (res.complement) L.push(`- 性格互补度：${round(res.complement.value, 1)}（覆盖 ${res.complement.count} 维）`);
+  if (res.sync) L.push(`- 价值观共振：${round(res.sync.value, 1)}（覆盖 ${res.sync.dims?.length ?? res.sync.count ?? 0} 维）`);
+  if (res.complement) L.push(`- 性格互补度：${round(res.complement.value, 1)}（覆盖 ${res.complement.rows?.length ?? res.complement.count ?? 0} 维）`);
   if (Number.isFinite(A?.maskIndex) || Number.isFinite(B?.maskIndex)) {
     L.push(`- 社会面具厚度：${nameA}=${Number.isFinite(A.maskIndex) ? Math.round(A.maskIndex) : '—'} · ${nameB}=${Number.isFinite(B.maskIndex) ? Math.round(B.maskIndex) : '—'}`);
   }
@@ -477,11 +551,14 @@ export function buildComparePrompt(payload = {}) {
     L.push('');
     L.push(`## ${eco.list.length} 大关系生态位（含覆盖维数与置信度）`);
     eco.list.forEach((e, i) => {
-      const conf = e.covered >= 10 ? '高' : e.covered >= 5 ? '中' : '初探';
-      const pen = (e.penalties || []).length
-        ? ` · 扣分项：${e.penalties.map((p) => `${p.label}(−${p.w})`).join('、')}`
+      const covered = e.dimCount ?? e.parts?.length ?? 0;
+      const total = e.dimTotal ?? covered;
+      const conf = covered >= 10 ? '高' : covered >= 5 ? '中' : '初探';
+      const hits = e.hits || e.penalties || [];
+      const pen = hits.length
+        ? ` · 扣分项：${hits.map((p) => `${p.label}(−${p.w})`).join('、')}`
         : '';
-      L.push(`${i + 1}. ${e.name}：${round(e.value, 1)} 分（覆盖 ${e.covered}/${e.total} 维 · 置信度 ${conf}）${pen}`);
+      L.push(`${i + 1}. ${e.name}：${round(e.value, 1)} 分（覆盖 ${covered}/${total} 维 · 置信度 ${conf}）${pen}`);
     });
   }
 
@@ -497,7 +574,9 @@ export function buildComparePrompt(payload = {}) {
     L.push('');
     L.push('## 黄金互补带（差异 20–45 分）');
     res.complement.golden.slice(0, 5).forEach((g) => {
-      L.push(`- ${dName(g.dim)}：${nameA} ${Math.round(g.a)} vs ${nameB} ${Math.round(g.b)}（差 ${Math.round(g.diff)}）`);
+      const av = Number.isFinite(g.a) ? g.a : A?.computedScores?.[g.dim];
+      const bv = Number.isFinite(g.b) ? g.b : B?.computedScores?.[g.dim];
+      L.push(`- ${dName(g.dim)}：${nameA} ${Number.isFinite(av) ? Math.round(av) : '—'} vs ${nameB} ${Number.isFinite(bv) ? Math.round(bv) : '—'}（差 ${Math.round(g.diff)}）`);
     });
   }
 
@@ -505,7 +584,8 @@ export function buildComparePrompt(payload = {}) {
     L.push('');
     L.push('## 阴影碰撞预警');
     res.collisions.slice(0, 5).forEach((c, i) => {
-      L.push(`${i + 1}. 「${c.title}」（${c.severity === 'high' ? '高危' : '中危'}）：${c.text}${c.advice ? `｜化解：${c.advice}` : ''}`);
+      const guide = c.guide || c.advice || '';
+      L.push(`${i + 1}. 「${c.title}」（${c.severity === 'high' ? '高危' : '中危'}）：${c.text}${guide ? `｜化解：${guide}` : ''}`);
     });
   }
 
@@ -653,6 +733,117 @@ export function buildSquadPrompt(payload = {}) {
   return sanitizePromptText(L.join('\n'));
 }
 
+/**
+ * 拼装面向大模型的确定性「时间胶囊跨期演化」AI 精读密文（含 SCALE_GUARD）。
+ */
+export function buildCapsulePrompt({
+  past = {},
+  now = {},
+  diff = {},
+  dimMap = {},
+  nickname = '',
+  focusQuestion = '',
+} = {}) {
+  const L = [];
+  L.push('你是我的长期心理观察顾问。下面是我两个时间节点的「人性全息图谱」档案对照数据（时间胶囊）。请区分「真实的性格迁移」与「情绪状态/自我美化波动」，拒绝玄学宿命与鸡汤。');
+  L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push('## 时间节点概览');
+  L.push(`- 署名：${nickname || '（未署名）'}`);
+  L.push(`- 过往节点：${past.tag || past.stamp || '历史存档'}（已完成 ${past.completedCount ?? '—'} 卷 · 面具 ${Number.isFinite(past.maskIndex) ? Math.round(past.maskIndex) : '—'}${past.archetype ? ` · 原型「${past.archetype}」` : ''}）`);
+  L.push(`- 当前节点：${now.tag || now.stamp || '此刻'}（已完成 ${now.completedCount ?? '—'} 卷 · 面具 ${Number.isFinite(now.maskIndex) ? Math.round(now.maskIndex) : '—'}${now.archetype ? ` · 原型「${now.archetype}」` : ''}）`);
+  L.push(`- 重叠维度数：${(diff.rows || []).length} 维 · 整体均值漂移：${Number.isFinite(diff.meanShift) ? `${diff.meanShift > 0 ? '+' : ''}${diff.meanShift}` : '—'}（过往均 ${diff.pastMean ?? '—'} → 此刻均 ${diff.nowMean ?? '—'}）`);
+  if (diff.verdict) L.push(`- 引擎初判：${diff.verdict}`);
+
+  const top5 = diff.top5 || [];
+  if (top5.length) {
+    L.push('');
+    L.push('## 变化最剧烈的维度 Top 5');
+    top5.forEach((r, i) => {
+      const name = r.name || dimMap?.[r.id]?.name || r.id;
+      const d = Number.isFinite(r.delta) ? `${r.delta > 0 ? '+' : ''}${r.delta}` : '—';
+      L.push(`${i + 1}. ${name}：${Math.round(r.past)} → ${Math.round(r.now)}（${d}）`);
+    });
+  }
+
+  L.push('');
+  L.push(WRITING_LORE_COMPACT);
+  L.push('');
+  L.push('## 我要你做的事');
+  L.push('1. 结合面具厚度变化与均值漂移，判断这段时间的变化更像「真实成长/创伤调整」，还是「我更擅长包装自己了」。');
+  L.push('2. 针对漂移最大的两项，还原最可能引发这种变化的现实生活事件或关系处境。');
+  L.push('3. 指出哪一项「没怎么变」反而是我最核心的稳定锚点（或最顽固的循环）。');
+  L.push('4. 给我 2 条未来 30 天可验证的跟踪观察指标，下次封存胶囊时能直接复盘。');
+
+  if (focusQuestion && focusQuestion.trim()) {
+    L.push('');
+    L.push(`## 我最想追问的阶段变化困惑\n${focusQuestion.trim()}`);
+  }
+  return sanitizePromptText(L.join('\n'));
+}
+
+/**
+ * 拼装面向大模型的确定性「乔哈里窗印象盲盒」AI 精读密文（含 SCALE_GUARD）。
+ */
+export function buildJohariPrompt({
+  agg = null,
+  res = null,
+  nickname = '',
+  dimMap = {},
+  focusQuestion = '',
+} = {}) {
+  const activeRes = res || agg?.consensus || { open: [], blind: [], facade: [], unknown: [], agreement: null };
+  const dName = (id) => dimMap?.[id]?.name || id;
+  const fmtRows = (rows) => (rows || []).map((r) => `${dName(r.dim)}（自评 ${r.self} / 他评 ${r.friend}）`).join('、') || '（空）';
+
+  const L = [];
+  L.push('你是我的私人心理分析师。下面是一份来自「人性全息图谱 · 乔哈里窗印象盲盒」的自评 × 他评对照底稿。请克制、精准地剖析我在自我认知与外部显影之间的温差。');
+  L.push('');
+  L.push(SCALE_GUARD);
+  L.push('');
+  L.push('## 盲盒总览');
+  L.push(`- 档案主人：${nickname || '（未署名）'}`);
+  if (Number.isFinite(agg?.count) && agg.count > 0) {
+    L.push(`- 已汇聚好友视角：${agg.count} 位（${(agg.items || []).map((x) => `${x.name}·${x.relation}`).join('、')}）`);
+  }
+  L.push(`- 内外一致度：${Number.isFinite(activeRes.agreement) ? `${activeRes.agreement}%` : '—'}`);
+  L.push('');
+  L.push('## 四象限清单（格式：自评分 / 他评分）');
+  L.push(`- 公开区（${(activeRes.open || []).length}）：${fmtRows(activeRes.open)}`);
+  L.push(`- 盲区（${(activeRes.blind || []).length}）：${fmtRows(activeRes.blind)}`);
+  L.push(`- 隐藏区（${(activeRes.facade || []).length}）：${fmtRows(activeRes.facade)}`);
+  L.push(`- 未知潜能区（${(activeRes.unknown || []).length}）：${fmtRows(activeRes.unknown)}`);
+
+  const divs = agg?.divergences || [];
+  if (divs.length) {
+    L.push('');
+    L.push('## 多好友情境面具分歧榜（跨关系反差）');
+    divs.slice(0, 6).forEach((d, i) => {
+      L.push(`${i + 1}. ${dName(d.dim)}（反差 ${d.spread} · 自评 ${d.self ?? '—'}）：${d.maxBy?.name || 'A'}（${d.maxBy?.relation || '好友'}）眼里 ${d.max} vs ${d.minBy?.name || 'B'}（${d.minBy?.relation || '好友'}）眼里 ${d.min}`);
+    });
+  }
+
+  L.push('');
+  L.push(WRITING_LORE_COMPACT);
+  L.push('');
+  L.push('## 我要你做的事');
+  L.push('1. 针对「盲区」，指出我在人际互动中高频显露却自以为藏得很好的信号，以及它在他人眼里可能引发的误读。');
+  L.push('2. 针对「隐藏区」，分析我为什么把这几项能力/需求收在门内（我在防范什么代价？）。');
+  if (divs.length) {
+    L.push('3. 结合情境面具分歧榜，解释为什么不同关系圈里的好友看到了如此不同的我。');
+  } else {
+    L.push('3. 指出哪一项「公开区」优势其实在耗竭状态下最容易变成我的盲点。');
+  }
+  L.push('4. 给我 2 条 14 天内可验证的低风险公开表达实验（含成功/失败判据）。');
+
+  if (focusQuestion && focusQuestion.trim()) {
+    L.push('');
+    L.push(`## 我最想追问的自我认知困惑\n${focusQuestion.trim()}`);
+  }
+  return sanitizePromptText(L.join('\n'));
+}
+
 /* ------------------------------------------------------------
    浏览器端可选 BYOK 配置（不入存档码、不主动联网）
    ------------------------------------------------------------ */
@@ -665,12 +856,16 @@ export const BYOK_PRESETS = [
   { id: 'ollama', label: 'Ollama 本地', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:14b' },
 ];
 
-export function loadByokHistory() {
+export function loadByokHistory(scope = null) {
   try {
     if (typeof localStorage === 'undefined') return [];
     const raw = JSON.parse(localStorage.getItem(BYOK_HISTORY_KEY) || '[]');
     if (!Array.isArray(raw)) return [];
-    return raw.filter((item) => item && Array.isArray(item.turns) && item.turns.length).slice(0, BYOK_HISTORY_LIMIT);
+    const valid = raw.filter((item) => item && Array.isArray(item.turns) && item.turns.length);
+    const filtered = scope
+      ? valid.filter((item) => (item.scope || 'solo') === scope)
+      : valid;
+    return filtered.slice(0, BYOK_HISTORY_LIMIT);
   } catch {
     return [];
   }
@@ -679,8 +874,10 @@ export function loadByokHistory() {
 export function saveByokHistory(entry) {
   try {
     if (typeof localStorage === 'undefined' || !entry || !Array.isArray(entry.turns) || !entry.turns.length) return [];
+    const scope = String(entry.scope || 'solo');
     const safeEntry = {
       id: String(entry.id || `byok_${Date.now()}`),
+      scope,
       title: String(entry.title || '深度解析').slice(0, 48),
       model: String(entry.model || '').slice(0, 64),
       updatedAt: Number(entry.updatedAt) || Date.now(),
@@ -688,18 +885,31 @@ export function saveByokHistory(entry) {
         .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string')
         .map((t) => ({ role: t.role, label: String(t.label || ''), content: t.content })),
     };
-    const prev = loadByokHistory().filter((x) => x.id !== safeEntry.id);
-    const next = [safeEntry, ...prev].slice(0, BYOK_HISTORY_LIMIT);
-    localStorage.setItem(BYOK_HISTORY_KEY, JSON.stringify(next));
-    return next;
+    const all = loadByokHistory(null).filter((x) => x.id !== safeEntry.id);
+    // 每场景保留最近 BYOK_HISTORY_LIMIT 条，总上限 15 条防撑爆 localStorage
+    const nextAll = [safeEntry, ...all];
+    const counts = {};
+    const capped = nextAll.filter((x) => {
+      const sc = x.scope || 'solo';
+      counts[sc] = (counts[sc] || 0) + 1;
+      return counts[sc] <= BYOK_HISTORY_LIMIT;
+    }).slice(0, 15);
+    localStorage.setItem(BYOK_HISTORY_KEY, JSON.stringify(capped));
+    return capped.filter((x) => (x.scope || 'solo') === scope).slice(0, BYOK_HISTORY_LIMIT);
   } catch {
     return [];
   }
 }
 
-export function clearByokHistory() {
+export function clearByokHistory(scope = null) {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(BYOK_HISTORY_KEY);
+    if (typeof localStorage === 'undefined') return;
+    if (!scope) {
+      localStorage.removeItem(BYOK_HISTORY_KEY);
+      return;
+    }
+    const kept = loadByokHistory(null).filter((x) => (x.scope || 'solo') !== scope);
+    localStorage.setItem(BYOK_HISTORY_KEY, JSON.stringify(kept));
   } catch { /* ignore */ }
 }
 

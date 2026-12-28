@@ -7,34 +7,72 @@
 import fs from 'node:fs';
 import { DIMENSIONS, VOLUMES, MIRRORS, ARCHETYPES, CROSS_RULES, PAIR_RULES, DIM_ORDER } from '../src/data/bundle.js';
 import { computeAll, maskIndex, maskTierOf, tierOf } from '../src/core/scoring.js';
-import { encodeSoulCode, decodeSoulCode, mergeImportedState, SCHEMA_VERSION } from '../src/core/storage.js';
 import {
-  EXPRESS_BUCKET, buildExpressVolume, seedFromVolumes, commitExpress, resetExpress,
+  encodeSoulCode, decodeSoulCode, mergeImportedState, retakeVolume, SCHEMA_VERSION,
+  saveTimelineSnapshot, importCodeToTimeline, removeTimelineSnapshot, loadMeta,
+  loadExperiments, upsertExperiment, removeExperiment,
+  createProfile, listProfiles, switchProfile, deleteProfile, getActiveProfileId,
+  exportFullBundle, importFullBundle, save, load,
+  savePendingComparePair, consumePendingComparePair,
+} from '../src/core/storage.js';
+import {
+  EXPRESS_BUCKET, THEMATIC_PACKS, buildExpressVolume, seedFromVolumes, commitExpress, resetExpress,
   previewResetExpress, recommendNextVolumes, expressProgress,
   SCENARIO_PATHS, getScenarioPath, scenarioProgress,
 } from '../src/core/express.js';
 import {
   buildHolographicReport, matchArchetype, matchCrossRules, mirrorFor,
   topGifts, topShadows, buildVolumeReport, dualState,
+  resolveEffectiveComputed, matchDualTrackArchetypes, nearMissCrossRules,
+  nextVolumeRuleLeverage,
 } from '../src/core/synthesizer.js';
-import { compareStates } from '../src/core/comparator.js';
+import { compareStates, simulateDyadStress } from '../src/core/comparator.js';
 import { buildVolumeTypology } from '../src/core/typology.js';
 import {
   pressureSandbox, innerParliament, timelineDiff, stageOf, ENERGY_STAGES,
+  simulateStressImpact,
 } from '../src/core/lab.js';
 import {
   JOHARI_DIMS, JOHARI_QUESTIONS, encodeJohari, decodeJohari, johariResult,
   johariFromScores, aggregateJohariReplies,
 } from '../src/core/johari.js';
-import { assignRoles, affinityMatrix, coverage, squadCharter, roleMeta } from '../src/core/squad.js';
+import { assignRoles, affinityMatrix, coverage, squadCharter, roleMeta, suggestSquadPatch } from '../src/core/squad.js';
 import {
-  SCALE_GUARD, WRITING_LORE_COMPACT, BYOK_FOCUS_TEMPLATES, BYOK_PRESETS,
-  buildComparePrompt, buildSquadPrompt, parseMarkdownBlocks, parseInlineMarkdown,
-  extractTelemetryScatter, extractMirrorPairs,
+  SCALE_GUARD, WRITING_LORE_COMPACT, BYOK_FOCUS_TEMPLATES, BYOK_SCOPE_TEMPLATES, BYOK_PRESETS,
+  buildComparePrompt, buildSquadPrompt, buildCapsulePrompt, buildJohariPrompt,
+  parseMarkdownBlocks, parseInlineMarkdown, extractTelemetryScatter, extractMirrorPairs,
 } from '../src/core/dossierCore.js';
+import { extractAtlasCode } from '../src/core/qrScan.js';
 import { qrMatrix } from '../src/viz/qrSvg.js';
-import { ADAPTER_INTERFACE, LocalOnlyAdapter } from '../src/core/cloudAdapter.js';
+import { ADAPTER_INTERFACE, LocalOnlyAdapter, createE2eeRelayAdapter } from '../src/core/cloudAdapter.js';
+import {
+  SYNTHETIC_NORM_META,
+  SYNTHETIC_DIM_QUANTILES,
+  SYNTHETIC_ECO_QUANTILES,
+  estimatePercentileRank,
+} from '../src/core/syntheticNorms.js';
+import {
+  detectOnDeviceAI,
+  trimPromptForOnDevice,
+  createOnDeviceSession,
+  streamOnDeviceTurn,
+} from '../src/core/localAiAdapter.js';
+import {
+  e2eeSupported,
+  e2eeGenerateKey,
+  e2eeGenerateRoomId,
+  e2eeValidateShareCode,
+  e2eeEncryptEnvelope,
+  e2eeDecryptEnvelope,
+  e2eeFormatSeal,
+  e2eeParseSeal,
+  e2eeBuildJoinUrl,
+} from '../src/core/e2eeRoom.js';
+import { parseHash } from '../src/core/utils.js';
+import crypto from 'node:crypto';
 import { ALIGNMENTS, alignmentFrom } from '../src/viz/alignmentSvg.js';
+import { enneagramSummary } from '../src/viz/enneagramSvg.js';
+import { conflictSummary } from '../src/viz/conflictSvg.js';
 import {
   scoreAllEcologies, relationshipScript, subtextDecoder, chemistryBoard,
 } from '../src/core/ecology.js';
@@ -1143,6 +1181,80 @@ function tc7() {
   check('buildComparePrompt 注入 SCALE_GUARD 且无 undefined/NaN',
     cmpPrompt.includes('81.1') && cmpPrompt.includes('50 是中性') && !/\b(?:undefined|NaN)\b/.test(cmpPrompt));
 
+  // buildComparePrompt 字段对齐回归（禁止静默把 undefined 替换成 "—"）
+  const stCollA = emptyState('甲');
+  const stCollB = emptyState('乙');
+  DIM_ORDER.forEach((d) => { stCollA.computedScores[d] = 50; stCollB.computedScores[d] = 50; });
+  stCollA.computedScores.att_anxiety = 76;
+  stCollA.computedScores.sin_wrath = 68;
+  stCollB.computedScores.att_avoidance = 76;
+  stCollB.computedScores.def_detach = 68;
+  stCollA.computedScores.big5_order = 80;
+  stCollB.computedScores.big5_order = 50; // 黄金互补带 30 分差
+  const collRes = compareStates(stCollA, stCollB, DATA);
+  const collEco = scoreAllEcologies(stCollA, stCollB, collRes.dims, { a: 50, b: 50 });
+  const collPrompt = buildComparePrompt({
+    res: collRes, eco: collEco, script: relationshipScript(stCollA, stCollB),
+    subtextA: [], subtextB: [], board: chemistryBoard(stCollA, stCollB),
+    nameA: '甲', nameB: '乙', A: stCollA, B: stCollB, dimMap: DATA.dimMap,
+  });
+  check('buildComparePrompt 输出真实共振/互补维度数且不含「覆盖 —」',
+    !/覆盖\s*—/.test(collPrompt) && /价值观共振：[\d.]+（覆盖 \d+ 维）/.test(collPrompt) && /性格互补度：[\d.]+（覆盖 \d+ 维）/.test(collPrompt));
+  check('buildComparePrompt 输出真实生态位覆盖维数与扣分项',
+    /（覆盖 \d+\/\d+ 维 · 置信度/.test(collPrompt) && collPrompt.includes('扣分项：'));
+  check('buildComparePrompt 输出黄金互补带真实分数与碰撞化解指南',
+    collPrompt.includes('甲 80 vs 乙 50') && collPrompt.includes('｜化解：'));
+
+  // retakeVolume 完整清空 completedVolumes / computedScores / topValues / pressureStyle / maskDetail
+  const stRetake = emptyState('重测');
+  answerVolume(stRetake, 'vol4', 'random');
+  answerVolume(stRetake, 'vol8', 'random');
+  applyScores(stRetake);
+  stRetake.topValues = ['freedom', 'dignity', 'fairness'];
+  stRetake.pressureStyle = { key: 'cold', share: 50 };
+  stRetake.maskDetail = { value: 45, dsd: 40 };
+  retakeVolume(stRetake, 'vol4', VOLUMES.vol4.dimensions || []);
+  retakeVolume(stRetake, 'vol8', VOLUMES.vol8.dimensions || []);
+  check('retakeVolume 清空 completedVolumes、computedScores 与 vol4/vol8 附属状态',
+    !stRetake.completedVolumes.includes('vol4')
+      && !stRetake.completedVolumes.includes('vol8')
+      && stRetake.topValues.length === 0
+      && stRetake.pressureStyle === null
+      && stRetake.maskDetail === null
+      && (VOLUMES.vol4.dimensions || []).every((d) => stRetake.computedScores[d] === undefined));
+
+  // decodeSoulCode 返回完整隔离字段（防止 merge:false 泄漏旧状态）
+  const cleanCode = encodeSoulCode(stA, DIM_ORDER);
+  const cleanDec = decodeSoulCode(cleanCode, DIM_ORDER);
+  check('decodeSoulCode 初始化 zScores / maskDetail / pressureStyle / johariReplies',
+    cleanDec.ok
+      && cleanDec.state.maskDetail === null
+      && cleanDec.state.pressureStyle === null
+      && typeof cleanDec.state.zScores === 'object'
+      && Array.isArray(cleanDec.state.johariReplies));
+
+  // vol10 分型与 alignmentFrom 边界一致（35 / 50 / 64 / 72）
+  const alignChecks = [
+    [35, 35, '绝对中立'],
+    [50, 50, '绝对中立'],
+    [64, 50, '绝对中立'],
+    [72, 45, '守序中立'],
+    [80, 20, '守序冷硬'],
+    [20, 80, '混乱善良'],
+  ];
+  check('vol10 分型与九宫格 alignmentFrom 三等分边界及名称完全一致',
+    alignChecks.every(([o, g, expect]) => {
+      const a = alignmentFrom(o, g).alignment.name;
+      const t = buildVolumeTypology('vol10', { dd_order: o, dd_good: g }, {}, DATA.dimMap, {});
+      return a === expect && Boolean(t && t.title.startsWith(expect));
+    }));
+
+  // computeAll 默认跳过 16× perVolume，显式传 includePerVolume 才生成
+  const defAll = computeAll(stA, DATA);
+  const fullPerVol = computeAll(stA, DATA, { includePerVolume: true });
+  check('computeAll 默认不重算 perVolume，显式 opt-in 后产出 16 卷',
+    Object.keys(defAll.perVolume).length === 0 && Object.keys(fullPerVol.perVolume).length === VOL_IDS.length);
+
   const sqMembers = [
     { name: '甲', state: stA },
     { name: '乙', state: stB },
@@ -1214,10 +1326,568 @@ function tc7() {
 }
 
 /* ------------------------------------------------------------
+   Wave 3A（HA-1 ~ HA-5）单元测试
+   ------------------------------------------------------------ */
+
+function makeMockStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+function tcWave3A() {
+  console.log('\n[Wave 3A] HA-1..HA-5 核心引擎与便携闭环校验');
+
+  // ---------- HA-1: resolveEffectiveComputed 透传 evidence/counts & 双轨原型 ----------
+  const localSt = emptyState('HA1');
+  answerVolume(localSt, 'vol1', 'high');
+  const effLocal = resolveEffectiveComputed(localSt, DATA);
+  check('HA-1 resolveEffectiveComputed 对本地作答卷透传 evidence 与 counts',
+    Object.values(effLocal.evidence || {}).some((v) => Number.isFinite(v) && v > 0)
+      && Object.values(effLocal.counts || {}).some((c) => c > 0));
+
+  const impCode = encodeSoulCode({ ...localSt, computedScores: effLocal.scores }, DIM_ORDER);
+  const impDec = decodeSoulCode(impCode, DIM_ORDER);
+  const effImp = resolveEffectiveComputed(impDec.state, DATA);
+  check('HA-1 纯 HA4 分享码导入态不伪造 evidence=0（保持键缺失）',
+    Object.keys(effImp.evidence || {}).length === 0 && Object.keys(effImp.counts || {}).length === 0);
+
+  // 温和画像 + 尖峰 Z 轨原型识别
+  const mildScores = {};
+  const mildZ = {};
+  DIM_ORDER.forEach((d) => { mildScores[d] = 51; mildZ[d] = -0.2; });
+  ['dark_mach', 'covert_control', 'big5_compliance', 'light_faith'].forEach((d) => {
+    mildScores[d] = 56;
+    mildZ[d] = 2.4;
+  });
+  const dt = matchDualTrackArchetypes(mildScores, mildZ, ARCHETYPES, DATA.dimMap);
+  check('HA-1 matchDualTrackArchetypes 识别温和画像的 Z 轨原型且无 NaN',
+    Boolean(dt.zTrack?.eligible && dt.zTrack?.best?.name && Number.isFinite(dt.zTrack.best.fit)));
+  const dtNoZ = matchDualTrackArchetypes(mildScores, {}, ARCHETYPES, DATA.dimMap);
+  check('HA-1 matchDualTrackArchetypes 在空 zScores 下安全降级',
+    dtNoZ.zTrack === null && dtNoZ.diverged === false);
+
+  // ---------- HA-2: 压力联动 / 双人高压模拟 / 临界规则 / 补卷杠杆 ----------
+  const stFullA = emptyState('A');
+  const stFullB = emptyState('B');
+  VOL_IDS.forEach((vid) => {
+    answerVolume(stFullA, vid, 'random');
+    answerVolume(stFullB, vid, 'random');
+  });
+  applyScores(stFullA);
+  applyScores(stFullB);
+  const snapScoresA = JSON.stringify(stFullA.computedScores);
+  const snapScoresB = JSON.stringify(stFullB.computedScores);
+
+  const imp50 = simulateStressImpact(stFullA.computedScores, 50, DATA, { completedVolumes: VOL_IDS, mask: 45 });
+  check('HA-2 simulateStressImpact(50) 时 addedRules 与 addedParliament 恒为空',
+    imp50.addedRules.length === 0 && imp50.clearedRules.length === 0 && imp50.addedParliament.length === 0);
+  const imp10 = simulateStressImpact(stFullA.computedScores, 10, DATA, { completedVolumes: VOL_IDS, mask: 45 });
+  check('HA-2 simulateStressImpact(10) 无 NaN 且不修改原 scores',
+    Object.values(imp10.sandbox.scores).every(Number.isFinite)
+      && JSON.stringify(stFullA.computedScores) === snapScoresA);
+
+  const dyad50 = simulateDyadStress(stFullA, stFullB, 50, 50, DATA);
+  check('HA-2 simulateDyadStress(50,50) 时 ecoDeltas 全为 0',
+    dyad50.ecoDeltas.length > 0 && dyad50.ecoDeltas.every((d) => d.delta === 0));
+  const dyad10 = simulateDyadStress(stFullA, stFullB, 10, 10, DATA);
+  check('HA-2 simulateDyadStress(10,10) 无 NaN 且不修改原 A/B',
+    dyad10.ecoDeltas.every((d) => Number.isFinite(d.stressed) && Number.isFinite(d.delta))
+      && JSON.stringify(stFullA.computedScores) === snapScoresA
+      && JSON.stringify(stFullB.computedScores) === snapScoresB);
+
+  const nmEmpty = nearMissCrossRules({}, null, CROSS_RULES, []);
+  const lvEmpty = nextVolumeRuleLeverage({}, null, CROSS_RULES, []);
+  check('HA-2 nearMissCrossRules 与 nextVolumeRuleLeverage 空态安全',
+    Array.isArray(nmEmpty) && nmEmpty.length === 0 && Array.isArray(lvEmpty) && lvEmpty.length === 0);
+
+  const nmTestScores = { dark_mach: 60, big5_compliance: 58 }; // CR_01 需 >=62
+  const nmHit = nearMissCrossRules(nmTestScores, null, CROSS_RULES, ['vol2', 'vol3'], { margin: 6, limit: 5 });
+  check('HA-2 nearMissCrossRules 准确识别差 ≤6 分临界规则（CR_01）',
+    nmHit.some((r) => r.id === 'CR_01' && r.gaps.length >= 1 && r.maxGap <= 6));
+  const lvHit = nextVolumeRuleLeverage({ dark_mach: 70, big5_compliance: 70 }, null, CROSS_RULES, ['vol2']);
+  check('HA-2 nextVolumeRuleLeverage 准确聚类仅缺 1 卷的可解锁规则',
+    lvHit.some((x) => x.volId === 'vol3' && x.count >= 1));
+
+  // ---------- HA-3 & HA-5: 依赖 localStorage/sessionStorage 的离线持久化测试 ----------
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+  globalThis.localStorage = makeMockStorage();
+  globalThis.sessionStorage = makeMockStorage();
+  try {
+    // HA-3 时光库 24 条上限与往返
+    let lastSnap = null;
+    for (let i = 0; i < 27; i += 1) {
+      lastSnap = saveTimelineSnapshot(
+        { ...stFullA, maskIndex: 30 + (i % 40) },
+        DIM_ORDER,
+        { tag: `节点${i}`, note: `自注${i}`, archetype: '古典守门人' },
+      );
+    }
+    const metaAfter = loadMeta();
+    check('HA-3 saveTimelineSnapshot 正常封存并裁剪至 24 条上限',
+      Boolean(lastSnap?.ok) && metaAfter.archives.length === 24);
+    const impCodeTl = importCodeToTimeline(impCode, DIM_ORDER, { tag: '外部历史' });
+    check('HA-3 importCodeToTimeline 导入历史 HA4 码成功',
+      impCodeTl.ok && loadMeta().archives.some((a) => a.tag === '外部历史'));
+    const remTl = removeTimelineSnapshot(impCodeTl.entry.id);
+    check('HA-3 removeTimelineSnapshot 正确移除节点',
+      !remTl.some((a) => a.id === impCodeTl.entry.id));
+
+    // HA-3 炼金微实验去重、状态更新与删除
+    const ex1 = upsertExperiment({ source: '双面镜', title: '实验一', tip: '每天练一次不解释的拒绝' });
+    const exDup = upsertExperiment({ source: '跨卷', title: '重复', tip: '每天练一次不解释的拒绝' });
+    const exUpd = upsertExperiment({ id: ex1.entry.id, title: '实验一', tip: ex1.entry.tip, status: 'kept', note: '本周已做3次' });
+    check('HA-3 upsertExperiment 支持文案去重、状态流转与笔记保存',
+      ex1.ok && exDup.duplicate === true && loadExperiments().length === 1
+        && exUpd.entry.status === 'kept' && exUpd.entry.note === '本周已做3次');
+    removeExperiment(ex1.entry.id);
+    check('HA-3 removeExperiment 正确删除实验', loadExperiments().length === 0);
+
+    // HA-3 capsule prompt
+    const cDiff = timelineDiff(stFullB.computedScores, stFullA.computedScores, DATA.dimMap);
+    const cPrompt = buildCapsulePrompt({
+      past: { tag: '过去', stamp: '2025-11', maskIndex: 40, completedCount: 8 },
+      now: { tag: '此刻', stamp: '2026-06', maskIndex: 48, completedCount: 16 },
+      diff: cDiff, dimMap: DATA.dimMap, nickname: '测试者',
+    });
+    check('HA-3 buildCapsulePrompt 包含 SCALE_GUARD 且无 undefined/NaN',
+      cPrompt.includes('81.1') && !/\b(?:undefined|NaN)\b/.test(cPrompt));
+
+    // HA-5 多档案槽位隔离
+    save({ ...stFullA, nickname: '主号测试' }, { immediate: true });
+    const cp = createProfile('访客阿哲');
+    check('HA-5 createProfile 成功新建访客档案槽', cp.ok && listProfiles().length === 2);
+    const sw1 = switchProfile(cp.profile.id);
+    save({ ...stFullB, nickname: '阿哲访客' }, { immediate: true });
+    const swBack = switchProfile('default');
+    check('HA-5 多档案槽切换写入互不污染',
+      sw1.ok && swBack.ok && getActiveProfileId() === 'default' && load().nickname === '主号测试');
+    const delRes = deleteProfile(cp.profile.id);
+    check('HA-5 deleteProfile 成功删除非当前访客槽', delRes.ok && listProfiles().length === 1);
+
+    // HA-5 全量备份包不含 BYOK / apiKey / notes 且兼容旧版 4.0 JSON
+    upsertExperiment({ source: '测试', title: '保留实验', tip: '保留的实验文案' });
+    const bundleStr = exportFullBundle({ ...stFullA, apiKey: 'sk-LEAK', byok: { secret: 'x' }, notes: { vol1: '私密手记' } });
+    const bundleObj = JSON.parse(bundleStr);
+    check('HA-5 exportFullBundle 打包 state+meta+peers 且严禁泄露 apiKey/byok/notes',
+      bundleObj.schema === '4.1'
+        && Boolean(bundleObj.meta && Array.isArray(bundleObj.peers))
+        && !/sk-LEAK|"byok"|"apiKey"|"notes":/.test(bundleStr));
+    const legacyJson = JSON.stringify({ app: 'human-atlas', schema: '4.0', state: stFullB });
+    const impLeg = importFullBundle(legacyJson, stFullA);
+    check('HA-5 importFullBundle 100% 兼容旧版 4.0 纯 state JSON', impLeg.ok && impLeg.schema === '4.0');
+
+    // HA-5 二维码链接提取
+    check('HA-5 extractAtlasCode 准确提取裸码与带参数链接中的短码',
+      extractAtlasCode(impCode) === impCode
+        && extractAtlasCode(`https://example.com/#/compare?with=${encodeURIComponent(impCode)}&from=singlemessage`) === impCode
+        && extractAtlasCode('不是存档码的文本') === '');
+
+    // HA-4 临时合盘对交接
+    savePendingComparePair(impCode, impCode, '甲', '乙');
+    const pairGot = consumePendingComparePair();
+    const pairTwice = consumePendingComparePair();
+    check('HA-4 savePendingComparePair / consumePendingComparePair 单次交接正常',
+      Boolean(pairGot && pairGot.nameA === '甲' && pairTwice === null));
+  } finally {
+    globalThis.localStorage = prevLS;
+    globalThis.sessionStorage = prevSS;
+  }
+
+  // ---------- HA-4: BYOK 模板不变量 / 乔哈里 Prompt / 小队补位蓝图 ----------
+  check('HA-4 BYOK_SCOPE_TEMPLATES 覆盖 5 场景且 BYOK_FOCUS_TEMPLATES 长度仍为 4',
+    BYOK_FOCUS_TEMPLATES.length === 4
+      && ['solo', 'compare', 'projection', 'squad', 'johari'].every((k) => Array.isArray(BYOK_SCOPE_TEMPLATES[k]) && BYOK_SCOPE_TEMPLATES[k].length >= 3));
+
+  const jAgg = aggregateJohariReplies(stFullA.computedScores, [
+    { id: 'r1', name: '挚友', relation: '朋友', scores: Object.fromEntries(JOHARI_DIMS.map((d, i) => [d, i === 0 ? 90 : 60])) },
+    { id: 'r2', name: '同事', relation: '同事', scores: Object.fromEntries(JOHARI_DIMS.map((d, i) => [d, i === 0 ? 20 : 60])) },
+  ]);
+  const jPrompt = buildJohariPrompt({ agg: jAgg, nickname: '小王', dimMap: DATA.dimMap });
+  check('HA-4 buildJohariPrompt 包含四象限、分歧榜与 SCALE_GUARD 且无 undefined/NaN',
+    jPrompt.includes('公开区') && jPrompt.includes('情境面具分歧榜') && jPrompt.includes('81.1')
+      && !/\b(?:undefined|NaN)\b/.test(jPrompt));
+
+  const lowMemA = { name: '低A', state: { computedScores: Object.fromEntries(DIM_ORDER.map((d) => [d, 40])) } };
+  const lowMemB = { name: '低B', state: { computedScores: Object.fromEntries(DIM_ORDER.map((d) => [d, 42])) } };
+  const lowMemC = { name: '低C', state: { computedScores: Object.fromEntries(DIM_ORDER.map((d) => [d, 45])) } };
+  const lowCov = coverage([lowMemA, lowMemB, lowMemC], DATA);
+  const lowRoles = assignRoles([lowMemA, lowMemB, lowMemC], DATA);
+  const saviorCode = encodeSoulCode({ completedVolumes: VOL_IDS, computedScores: Object.fromEntries(DIM_ORDER.map((d) => [d, 78])) }, DIM_ORDER);
+  const patch = suggestSquadPatch(
+    [lowMemA, lowMemB, lowMemC],
+    lowRoles,
+    lowCov,
+    DATA,
+    [{ id: 'p1', name: '补位王', relation: '挚友', code: saviorCode }],
+    [],
+  );
+  check('HA-4 suggestSquadPatch 准确计算缺口缩减数与理想补位原型',
+    patch.gapsBefore > 0
+      && patch.idealArchetypes.length >= 1
+      && patch.peerRecommendations.length === 1
+      && patch.peerRecommendations[0].reduced === patch.gapsBefore);
+}
+
+/* ------------------------------------------------------------
+   Wave 3B（HA-6 ~ HA-9）单元测试
+   ------------------------------------------------------------ */
+
+function tcWave3B() {
+  console.log('\n[Wave 3B] HA-6..HA-9 图谱摘要 / 微诊扩展包 / 馆员手记校验');
+
+  // ---------- HA-6: 九型循环侧翼与 TKI×PAC 摘要 ----------
+  const enn9 = enneagramSummary({ enn_9: 84, enn_1: 72, enn_8: 51, inst_sp: 78, inst_sx: 60, inst_so: 42 });
+  check('HA-6 enneagramSummary 正确处理 9→1 循环侧翼边界与本能排序',
+    enn9.main?.n === 9 && enn9.wing?.n === 1 && enn9.wingCode === '9w1' && enn9.instinctOrder === 'SP > SX > SO');
+
+  const enn1 = enneagramSummary({ enn_1: 86, enn_9: 79, enn_2: 40 });
+  check('HA-6 enneagramSummary 正确处理 1→9 循环侧翼边界',
+    enn1.main?.n === 1 && enn1.wing?.n === 9 && enn1.wingCode === '1w9' && enn1.growth?.n === 7 && enn1.stress?.n === 4);
+
+  const ennMissing = enneagramSummary({ enn_5: 70 });
+  check('HA-6 enneagramSummary 在缺失邻居/本能时无 NaN 且安全降级',
+    ennMissing.main?.n === 5 && ennMissing.wing === null && ennMissing.wingCode === '5' && ennMissing.missing === 8);
+
+  const v12Typo = buildVolumeTypology(
+    'vol12',
+    { enn_5: 82, enn_4: 74, enn_6: 50, inst_sp: 76, inst_sx: 55, inst_so: 40 },
+    {},
+    DATA.dimMap,
+  );
+  check('HA-6 buildVolumeTypology(vol12) 标题融入侧翼 5w4 与本能副型',
+    Boolean(v12Typo && v12Typo.title.includes('5w4') && v12Typo.title.includes('自保型')));
+
+  const cf = conflictSummary({
+    tki_collaborating: 80, tki_compromising: 68, tki_avoiding: 42, tki_competing: 50, tki_accommodating: 48,
+    pac_parent: 52, pac_adult: 82, pac_child: 32,
+  });
+  check('HA-6 conflictSummary 准确识别主次路径与成人态过载提示',
+    cf.tkiPrimary?.id === 'tki_collaborating' && cf.tkiSecondary?.id === 'tki_compromising'
+      && cf.pacHint.includes('成人态过载') && cf.missing === 0);
+
+  // ---------- HA-9: 第二辑 10 题切面微诊扩展包（零新题） ----------
+  const allQids = new Set();
+  Object.values(VOLUMES).forEach((v) => (v.questions || []).forEach((q) => allQids.add(q.id)));
+  check('HA-9 总题库保持 298 题不变', allQids.size === 298);
+
+  const hasMind = THEMATIC_PACKS.some((p) => p.id === 'mind');
+  const hasWealth = THEMATIC_PACKS.some((p) => p.id === 'wealth');
+  const allPacksValid = THEMATIC_PACKS.every((p) => (
+    p.questions.length === 10
+      && new Set(p.questions).size === 10
+      && p.questions.every((qid) => allQids.has(qid))
+  ));
+  check('HA-9 THEMATIC_PACKS 包含 mind 与 wealth，且所有包严格 10 题、零重复、全来自主库',
+    hasMind && hasWealth && allPacksValid && THEMATIC_PACKS.length === 5);
+
+  const mindVol = buildExpressVolume(DATA, DIMENSIONS, 'mind');
+  const wealthVol = buildExpressVolume(DATA, DIMENSIONS, 'wealth');
+  const stPack = emptyState('PACK');
+  stPack.answersByVolume[mindVol.volume_id] = {};
+  mindVol.questions.forEach((q) => {
+    stPack.answersByVolume[mindVol.volume_id][q.id] = { value: q.type === 'stealth_scale' ? 4 : 'A', ms: 1500 };
+  });
+  const movedMind = commitExpress(stPack, mindVol);
+  const prevMind = previewResetExpress(stPack, mindVol, DATA);
+  check('HA-9 mind/wealth 快诊包 commitExpress 与 previewResetExpress 闭环正常',
+    mindVol.questions.length === 10 && wealthVol.questions.length === 10
+      && movedMind === 10 && prevMind.affectedAnswers === 10);
+
+  check('HA-9 SCENARIO_PATHS 维持 6 条且 philosophy/money 关联 warmupPackId',
+    SCENARIO_PATHS.length === 6
+      && getScenarioPath('philosophy')?.warmupPackId === 'mind'
+      && getScenarioPath('money')?.warmupPackId === 'wealth');
+
+  // ---------- HA-9: state.notes 隐私隔离与合并 ----------
+  const prevLS = globalThis.localStorage;
+  globalThis.localStorage = makeMockStorage();
+  try {
+    const stNote = emptyState('NOTE');
+    stNote.completedVolumes = ['vol1'];
+    stNote.computedScores = { sin_pride: 65, virtue_humility: 45 };
+    stNote.notes = { 'vol:vol1': '我的私人反思绝不外泄', 'rule:CR_01': '规则触动时刻' };
+    save(stNote, { immediate: true });
+    const reloaded = load();
+    const noteCode = encodeSoulCode(reloaded, DIM_ORDER);
+    const noteDec = decodeSoulCode(noteCode, DIM_ORDER);
+    const merged = mergeImportedState(
+      { ...reloaded, notes: { 'vol:vol1': '本机优先手记' } },
+      { ...emptyState('IN'), notes: { 'vol:vol1': '旧备份覆盖', 'rule:CR_02': '补充手记' } },
+    );
+    const bundleText = exportFullBundle(reloaded);
+    check('HA-9 state.notes 本机持久化、按键合并（本机优先）且绝不泄露至 HA4- / exportFullBundle',
+      reloaded.notes?.['vol:vol1'] === '我的私人反思绝不外泄'
+        && !noteCode.includes('私人')
+        && Object.keys(noteDec.state.notes || {}).length === 0
+        && merged.notes['vol:vol1'] === '本机优先手记'
+        && merged.notes['rule:CR_02'] === '补充手记'
+        && !bundleText.includes('我的私人反思绝不外泄'));
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
+}
+
+/* ------------------------------------------------------------
+   Wave 3C（HA-10 ~ HA-12）单元测试
+   ------------------------------------------------------------ */
+
+async function tcWave3C() {
+  console.log('\n[Wave 3C] HA-10 合成常模 / HA-11 端侧 AI / HA-12 E2EE 协同房校验');
+
+  // ---------- HA-10: 合成常模表与分位插值 ----------
+  const totalQ = VOL_IDS.reduce((s, vid) => s + (VOLUMES[vid].questions?.length || 0), 0);
+  const expectedHash = crypto
+    .createHash('sha256')
+    .update(`${DIM_ORDER.join(',')}|${totalQ}|${JSON.stringify(VOLUMES)}`)
+    .digest('hex')
+    .slice(0, 12);
+
+  check('HA-10 SYNTHETIC_NORM_META 契约与徽章文案正确',
+    SYNTHETIC_NORM_META.n === 10000
+      && SYNTHETIC_NORM_META.dyadN === 10000
+      && SYNTHETIC_NORM_META.badge === '合成参考常模 (N=10,000)'
+      && SYNTHETIC_NORM_META.dimCount === 127);
+
+  check('HA-10 127 维分位表行数齐全、整数单调且在 [0,100]',
+    SYNTHETIC_DIM_QUANTILES.length === DIM_ORDER.length
+      && SYNTHETIC_DIM_QUANTILES.every((row) => (
+        Array.isArray(row) && row.length === 5
+        && row.every((x) => Number.isInteger(x) && x >= 0 && x <= 100)
+        && row[0] <= row[1] && row[1] <= row[2] && row[2] <= row[3] && row[3] <= row[4]
+      )));
+
+  const ecoIds = ['partner', 'spark', 'confidant', 'cofounder', 'roommate', 'rival', 'companion'];
+  check('HA-10 7 大生态位分位表齐全、整数单调且在 [0,100]',
+    ecoIds.every((id) => {
+      const row = SYNTHETIC_ECO_QUANTILES[id];
+      return Array.isArray(row) && row.length === 5
+        && row.every((x) => Number.isInteger(x) && x >= 0 && x <= 100)
+        && row[0] <= row[1] && row[1] <= row[2] && row[2] <= row[3] && row[3] <= row[4];
+    }));
+
+  check('HA-10 SYNTHETIC_NORM_META.dataHash 与当前题库 SHA-256 前 12 位一致',
+    SYNTHETIC_NORM_META.dataHash === expectedHash,
+    `${SYNTHETIC_NORM_META.dataHash} !== ${expectedHash}`);
+
+  const flatBand = { p10: 50, p25: 50, p50: 50, p75: 50, p90: 50 };
+  const sampleBand = { p10: 20, p25: 35, p50: 50, p75: 65, p90: 80 };
+  const edgeRanks = [0, 20, 50, 80, 100].map((v) => estimatePercentileRank(v, sampleBand));
+  const flatRank = estimatePercentileRank(50, flatBand);
+  check('HA-10 estimatePercentileRank 在边界与平台带下恒返回 [1,99] 整数无 NaN',
+    edgeRanks.every((r) => r && Number.isInteger(r.pct) && r.pct >= 1 && r.pct <= 99)
+      && flatRank && Number.isInteger(flatRank.pct) && flatRank.pct >= 1 && flatRank.pct <= 99);
+
+  // ---------- HA-11: 浏览器端侧内置 AI 适配器 ----------
+  const prevLM = globalThis.LanguageModel;
+  const prevAi = globalThis.ai;
+  try {
+    delete globalThis.LanguageModel;
+    delete globalThis.ai;
+    const nodeCaps = await detectOnDeviceAI({ timeoutMs: 200 });
+    check('HA-11 Node 默认环境探测返回不可用且零异常',
+      nodeCaps.promptApi.supported === false
+        && nodeCaps.promptApi.availability === 'unavailable'
+        && nodeCaps.webgpu.hasAdapter === false);
+
+    // 模拟新版 LanguageModel（增量流式）
+    let destroyedModern = 0;
+    globalThis.LanguageModel = {
+      availability: async () => 'available',
+      create: async () => ({
+        async *promptStreaming() {
+          yield '你好';
+          yield '，';
+          yield '端侧世界';
+        },
+        destroy() { destroyedModern += 1; },
+      }),
+    };
+    const modCaps = await detectOnDeviceAI({ timeoutMs: 200 });
+    const modCreated = await createOnDeviceSession({ systemPrompt: 'test' });
+    const modText = await streamOnDeviceTurn({ session: modCreated.session, prompt: 'hi' });
+    modCreated.session.destroy();
+    check('HA-11 mock LanguageModel 探测与增量流式拼接正确且可 destroy',
+      modCaps.promptApi.api === 'LanguageModel'
+        && modCaps.promptApi.availability === 'available'
+        && modText === '你好，端侧世界'
+        && destroyedModern === 1);
+
+    // 模拟旧版 window.ai.languageModel（累积流式）
+    delete globalThis.LanguageModel;
+    globalThis.ai = {
+      languageModel: {
+        capabilities: async () => ({ available: 'readily' }),
+        create: async () => ({
+          async *promptStreaming() {
+            yield '你';
+            yield '你好';
+            yield '你好世界';
+          },
+          destroy() {},
+        }),
+      },
+    };
+    const legCaps = await detectOnDeviceAI({ timeoutMs: 200 });
+    const legCreated = await createOnDeviceSession({ systemPrompt: 'test' });
+    const legText = await streamOnDeviceTurn({ session: legCreated.session, prompt: 'hi' });
+    check('HA-11 mock window.ai 累积流式去重标准化正确（不重复拼接）',
+      legCaps.promptApi.api === 'window.ai'
+        && legCaps.promptApi.availability === 'available'
+        && legText === '你好世界');
+  } finally {
+    if (prevLM === undefined) delete globalThis.LanguageModel; else globalThis.LanguageModel = prevLM;
+    if (prevAi === undefined) delete globalThis.ai; else globalThis.ai = prevAi;
+  }
+
+  const longPrompt = [
+    '你是资深心理咨询师。',
+    '## 刻度防误读\n当前参考均值是 81.1，并非百分位。',
+    `## 全维得分\n${Array.from({ length: 127 }, (_, i) => `- 维度${i}: 50 | Z+0.1`).join('\n')}`,
+    '## 我当前最想追问的现实困惑\n为什么我在压力下容易沉默？',
+  ].join('\n');
+  const trimmedPrompt = trimPromptForOnDevice(longPrompt, 2000);
+  check('HA-11 trimPromptForOnDevice 保留 SCALE_GUARD(81.1) 与追问且不超上限',
+    trimmedPrompt.trimmed
+      && trimmedPrompt.text.length <= 2000
+      && trimmedPrompt.text.includes('81.1')
+      && trimmedPrompt.text.includes('为什么我在压力下容易沉默')
+      && !/\b(?:undefined|NaN)\b/.test(trimmedPrompt.text));
+
+  // ---------- HA-10 本地样本回落 & HA-12 E2EE 协同房加密/中继 ----------
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+  const prevLoc = globalThis.location;
+  globalThis.localStorage = makeMockStorage();
+  globalThis.sessionStorage = makeMockStorage();
+  try {
+    const emptyNorm = await LocalOnlyAdapter.fetchNormPercentiles(DIM_ORDER);
+    const subNorm = await LocalOnlyAdapter.fetchNormPercentiles(['sin_pride', 'big5_open']);
+    check('HA-10 LocalOnlyAdapter 空样本回落合成常模（127 维 + 7 生态位 + 子集过滤）',
+      emptyNorm.source === 'synthetic-mc'
+        && Object.keys(emptyNorm.percentiles || {}).length === 127
+        && Object.keys(emptyNorm.ecologies || {}).length === 7
+        && Object.keys(subNorm.percentiles || {}).length === 2);
+
+    LocalOnlyAdapter.setConsent(true);
+    for (let i = 0; i < 31; i += 1) {
+      await LocalOnlyAdapter.saveAnonymousSample(
+        { computedScores: { sin_pride: 30 + i, big5_open: 40 + i }, maskIndex: 50, completedVolumes: ['vol1'] },
+        ['sin_pride', 'big5_open'],
+      );
+    }
+    const localNorm = await LocalOnlyAdapter.fetchNormPercentiles(['sin_pride', 'big5_open']);
+    check('HA-10 本地真实样本 >= 30 条时自动切至 local-samples',
+      localNorm.source === 'local-samples' && localNorm.n >= 30 && Boolean(localNorm.percentiles?.sin_pride));
+
+    // HA-12 Web Crypto AES-256-GCM
+    const stEnc = emptyState('阿岚');
+    stEnc.completedVolumes = ['vol1', 'vol2'];
+    stEnc.computedScores = { sin_pride: 66, big5_open: 72 };
+    const code4 = encodeSoulCode(stEnc, DIM_ORDER);
+    const codeJ = encodeJohari(Object.fromEntries(JOHARI_DIMS.map((d) => [d, 64])), '阿岚');
+    const roomId = e2eeGenerateRoomId();
+    const keyB64 = await e2eeGenerateKey();
+    const wrongKey = await e2eeGenerateKey();
+
+    const hostBlob = await e2eeEncryptEnvelope({ roomId, role: 'host', kind: 'compare', code: code4, nickname: '阿岚', keyB64 });
+    const jBlob = await e2eeEncryptEnvelope({ roomId, role: 'guest', kind: 'johari', code: codeJ, nickname: '小夏', relation: '挚友', keyB64 });
+    const decHost = await e2eeDecryptEnvelope({ roomId, role: 'host', blob: hostBlob, keyB64 });
+    const decJ = await e2eeDecryptEnvelope({ roomId, role: 'guest', blob: jBlob, keyB64 });
+    check('HA-12 AES-256-GCM 往返成功且密文不含明文短码与昵称',
+      e2eeSupported()
+        && keyB64.length === 43
+        && !hostBlob.ct.includes('HA4-') && !hostBlob.ct.includes('阿岚')
+        && decHost.ok && decHost.envelope.code === code4
+        && decJ.ok && decJ.envelope.code === codeJ);
+
+    // 篡改负例
+    const badKey = await e2eeDecryptEnvelope({ roomId, role: 'host', blob: hostBlob, keyB64: wrongKey });
+    const flippedChar = hostBlob.ct[5] === 'A' ? 'B' : 'A';
+    const tamperedBlob = { ...hostBlob, ct: hostBlob.ct.slice(0, 5) + flippedChar + hostBlob.ct.slice(6) };
+    const badTamper = await e2eeDecryptEnvelope({ roomId, role: 'host', blob: tamperedBlob, keyB64 });
+    const badRole = await e2eeDecryptEnvelope({ roomId, role: 'guest', blob: hostBlob, keyB64 });
+    const badRoom = await e2eeDecryptEnvelope({ roomId: e2eeGenerateRoomId(), role: 'host', blob: hostBlob, keyB64 });
+    check('HA-12 错密钥/比特篡改/角色互换/跨房 AAD 负例 100% 拒收',
+      !badKey.ok && !badTamper.ok && !badRole.ok && !badRoom.ok);
+
+    // 白名单负例
+    let noteRejected = false;
+    try {
+      await e2eeEncryptEnvelope({ roomId, role: 'host', kind: 'compare', code: 'sk-SECRET-NOTES', keyB64 });
+    } catch { noteRejected = true; }
+    check('HA-12 隐私白名单拒绝非法字符串/notes/API Key',
+      noteRejected && !e2eeValidateShareCode('compare', 'sk-SECRET') && !e2eeValidateShareCode('johari', code4));
+
+    // URL #key= 隔离与 parseHash
+    const joinUrl = e2eeBuildJoinUrl({ baseHref: 'https://example.com/atlas/', roomId, mode: 'compare', keyB64 });
+    const parsedU = new URL(joinUrl);
+    globalThis.location = { hash: parsedU.hash };
+    const ph = parseHash();
+    check('HA-12 e2eeBuildJoinUrl 将密钥隔离于 #key= 且 parseHash 精确分离',
+      !parsedU.pathname.includes(keyB64)
+        && !parsedU.search.includes(keyB64)
+        && parsedU.hash.includes(`#key=${keyB64}`)
+        && ph.parts[0] === 'join'
+        && ph.query.room === roomId
+        && ph.query.mode === 'compare'
+        && ph.fragmentKey === keyB64);
+
+    // 离线封签 HA4E1-
+    const seal = e2eeFormatSeal(hostBlob);
+    const parsedSeal = e2eeParseSeal(seal);
+    check('HA-12 离线密文封签 HA4E1- 编解码往返一致',
+      seal.startsWith('HA4E1-') && parsedSeal.ok && parsedSeal.blob.ct === hostBlob.ct);
+
+    // 本地房间往返 + 超限/超额 + 焚毁
+    const rmLocal = await LocalOnlyAdapter.createInviteRoom({ roomId, hostBlob, ttlSec: 3600 });
+    const rmGet = await LocalOnlyAdapter.fetchInviteRoom(roomId);
+    let added12 = true;
+    for (let i = 0; i < 12; i += 1) {
+      const sub = await LocalOnlyAdapter.submitGuestToRoom(roomId, jBlob);
+      if (!sub.ok) added12 = false;
+    }
+    const sub13 = await LocalOnlyAdapter.submitGuestToRoom(roomId, jBlob);
+    const bigBlob = { v: 1, alg: 'A256GCM', iv: hostBlob.iv, ct: 'A'.repeat(4200) };
+    const subBig = await LocalOnlyAdapter.submitGuestToRoom(roomId, bigBlob);
+    const rmDelBad = await LocalOnlyAdapter.deleteInviteRoom(roomId, 'wrong-token');
+    const rmDelOk = await LocalOnlyAdapter.deleteInviteRoom(roomId, rmLocal.hostToken);
+    const rmAfterDel = await LocalOnlyAdapter.fetchInviteRoom(roomId);
+    check('HA-12 LocalOnlyAdapter 加密房建/拉/12 访客上限/4KB 拒收/鉴权焚毁全闭环',
+      rmLocal.ok && rmGet.ok && added12 && !sub13.ok && !subBig.ok
+        && !rmDelBad.ok && rmDelOk.ok && !rmAfterDel.ok);
+
+    // 中继安全协议校验
+    let insecureBlocked = false;
+    try { createE2eeRelayAdapter('http://evil.example.com'); } catch { insecureBlocked = true; }
+    const loopOk = createE2eeRelayAdapter('http://127.0.0.1:8787');
+    const httpsOk = createE2eeRelayAdapter('https://relay.example.com');
+    check('HA-12 createE2eeRelayAdapter 拒绝非 HTTPS 公网地址并放行 loopback/https',
+      insecureBlocked && loopOk.name === 'e2ee-relay' && httpsOk.name === 'e2ee-relay');
+
+    // 锁定不变量复核
+    check('Wave 3C 既有锁定不变量未回归',
+      ADAPTER_INTERFACE.length === 4
+        && LocalOnlyAdapter.name === 'local-only'
+        && BYOK_FOCUS_TEMPLATES.length === 4
+        && SCENARIO_PATHS.length === 6);
+  } finally {
+    globalThis.localStorage = prevLS;
+    globalThis.sessionStorage = prevSS;
+    if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+  }
+}
+
+/* ------------------------------------------------------------
    主流程
    ------------------------------------------------------------ */
 
-function main() {
+async function main() {
   console.log('═'.repeat(64));
   console.log('  The Human Atlas · 自动化画像校验');
   console.log('═'.repeat(64));
@@ -1237,6 +1907,9 @@ function main() {
   tc6h();
   tc6i();
   tc7();
+  tcWave3A();
+  tcWave3B();
+  await tcWave3C();
 
   console.log('\n' + '─'.repeat(64));
   console.log(`  通过 ${pass} · 失败 ${fail}`);

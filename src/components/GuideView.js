@@ -660,7 +660,12 @@ export function renderGuide(root, ctx) {
       }),
     ]);
     (w.extra || []).forEach((x) => {
-      acts.appendChild(el('a', { class: 'btn btn--sm btn--ghost', href: x.href, text: x.text }));
+      acts.appendChild(el('a', {
+        class: 'btn btn--sm btn--ghost',
+        href: x.href,
+        text: x.text,
+        onclick: x.href === '#/' ? () => markSeen() : null,
+      }));
     });
     card.appendChild(acts);
     ways.appendChild(card);

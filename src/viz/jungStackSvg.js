@@ -73,7 +73,6 @@ export function jungStackSvg(scores = {}, opt = {}) {
   if (rest.length) {
     const shadow = el('div', { class: 'jung-stack__shadow' });
     rest
-      .sort((a, b) => scores[a] - scores[b])
       .forEach((id, i) => {
         const m = META[id] || { name: id, short: id };
         const v = clamp(round(scores[id], 0), 0, 100);

@@ -4,17 +4,20 @@
    模块 5 分卷档案 / 6 使用说明书 / 7 导出工作室
    ============================================================ */
 
-import { el, go, round, clamp, toast, downloadText, formatDate } from '../core/utils.js';
+import { el, go, round, clamp, toast, copyText, downloadText, formatDate } from '../core/utils.js';
 import {
   mirrorFor, topGifts, topShadows, buildHolographicReport, reportDepth,
-  resolveEffectiveComputed,
+  resolveEffectiveComputed, matchDualTrackArchetypes, nearMissCrossRules,
+  nextVolumeRuleLeverage,
 } from '../core/synthesizer.js';
 import { buildVolumeTypology } from '../core/typology.js';
 import {
   sandboxSection, parliamentSection, timelineSection, maskAnatomySection,
+  makeExperimentBtn,
 } from './LabView.js';
+import { createByokPanel } from './ByokPanel.js';
 import { pressureSandbox } from '../core/lab.js';
-import { tierOf, maskTierOf, layeredScores } from '../core/scoring.js';
+import { tierOf, maskTierOf, layeredScores, traceDimensionEvidence } from '../core/scoring.js';
 import { butterflySvg, BUTTERFLY_PAIRS } from '../viz/butterflySvg.js';
 import { radarSvg, maskRadar } from '../viz/radarSvg.js';
 import { spectrumSvg } from '../viz/spectrumSvg.js';
@@ -23,22 +26,26 @@ import { triadSvg } from '../viz/triadSvg.js';
 import { jungStackSvg, jungTypeHint } from '../viz/jungStackSvg.js';
 import { matrixSvg, neuroOf, NEURO_QUADRANTS } from '../viz/matrixSvg.js';
 import { alignmentSvg, alignmentFrom, ALIGNMENTS } from '../viz/alignmentSvg.js';
+import { enneagramSvg, enneagramSummary } from '../viz/enneagramSvg.js';
+import { conflictSvg, conflictSummary } from '../viz/conflictSvg.js';
 import {
   downloadPoster, downloadDualStatePoster, downloadMarkdown, copyMarkdown, copyAIPrompt, buildAIPrompt,
+  drawPoster, drawDualStatePoster, drawVolumePoster, downloadVolumePoster,
 } from './Exporter.js';
 import {
-  exportJSON, encodeSoulCode, initialSnapshotOf, retakeVolume, hasInitialSnapshot, importJSON,
-  mergeImportedState, loadActiveScenario,
+  exportFullBundle, encodeSoulCode, initialSnapshotOf, retakeVolume,
+  hasInitialSnapshot, importJSON, mergeImportedState, loadActiveScenario,
+  loadMeta, loadExperiments, upsertExperiment, removeExperiment, save,
 } from '../core/storage.js';
 import { scenarioProgress } from '../core/express.js';
 import {
-  extractBehavioralEvidence, buildStructuredPrompt, BYOK_PRESETS,
-  BYOK_FOCUS_TEMPLATES, WRITING_LORE_COMPACT, SCALE_GUARD,
-  loadByokConfig, saveByokConfig, clearByokKey, streamOpenAICompatible,
-  testOpenAIConnection, loadByokHistory, saveByokHistory, clearByokHistory,
-  parseInlineMarkdown, parseMarkdownBlocks,
+  extractBehavioralEvidence, buildStructuredPrompt,
 } from '../core/dossierCore.js';
-import { confirmDialog, openSoulDialog, openImportDialog } from './Dialogs.js';
+import {
+  confirmDialog, openSoulDialog, openImportDialog, openPosterPreviewDialog, openPrintComposerDialog,
+} from './Dialogs.js';
+import { getAdapter } from '../core/cloudAdapter.js';
+import { estimatePercentileRank } from '../core/syntheticNorms.js';
 
 const meanOf = (ids, map) => {
   const vals = ids.map((i) => map[i]).filter((v) => Number.isFinite(v));
@@ -136,6 +143,11 @@ function mirrorCard(m) {
     el('div', { class: 'mirror-face__body', text: m.shadow_desc }),
     el('div', { class: 'mirror-face__foot' }, [
       el('div', { class: 'alchemy', html: `<b>炼金处方</b><br>${m.alchemy_tip}` }),
+      makeExperimentBtn({
+        source: '双面镜',
+        title: `${m.name} · ${m.shadow_title}`,
+        tip: m.alchemy_tip,
+      }),
     ]),
   ]);
 
@@ -223,8 +235,7 @@ function reportNav(items) {
       onclick: (e) => {
         nav.querySelectorAll('button').forEach((b) => b.classList.remove('is-on'));
         e.currentTarget.classList.add('is-on');
-        const target = document.getElementById(it.id);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        openFoldableSection(it.id);
       },
     }));
   });
@@ -321,7 +332,7 @@ function chartLockCard({ title, note, need, missing, total }) {
  * 这里宁可什么都不画，只给三条明确的下一步。
  */
 function renderEmptyDossier(root, ctx) {
-  const { App, DATA, importSoulCode } = ctx;
+  const { App, DATA, importSoulCode, recompute } = ctx;
 
   /* 28 题覆盖多少维度：从 DATA 现算，不写死。
      算法与 core/express.js 的 buildExpressVolume() 一致（收集 options/effects/items）。 */
@@ -402,12 +413,12 @@ function renderEmptyDossier(root, ctx) {
         const r = importJSON(text);
         if (r.ok) {
           App.state = mergeImportedState(App.state, r.state);
-          window.HumanAtlas?.recompute?.();
+          recompute?.({ silent: true });
         }
         return r;
       },
       onDone: () => {
-        window.HumanAtlas?.recompute?.();
+        recompute?.({ silent: true });
         /* hash 没变时浏览器不会自己触发 hashchange，这里手动补一次重渲染。
            recompute 现在走双源融合，导入的分不会再被空作答池洗掉，
            所以这次重渲染会直接进入报告主体，而不是继续停在空态。 */
@@ -458,6 +469,8 @@ export function renderReport(root, ctx) {
       ...state,
       computedScores: effectiveScores,
       zScores: eff.zScores,
+      evidence: eff.evidence || {},
+      counts: eff.counts || {},
       maskIndex: eff.mask?.value ?? state.maskIndex,
       maskDetail: eff.maskDetail || state.maskDetail || null,
       topValues: eff.topValues,
@@ -578,6 +591,10 @@ export function renderReport(root, ctx) {
     }
   }
 
+  /* HA-1 · 36 原型双轨星图折叠抽屉（懒构建，零首屏开销） */
+  const archDrawer = buildDualTrackArchDrawer(effState, DATA);
+  if (archDrawer) cover.appendChild(archDrawer);
+
   const lightDark = computeLightDark(report.scores);
   /* 面具读报告对象里的融合值（effState.maskIndex），不直接读 App.state ——
      导入的档可能只有 maskIndex 没有作答，重算前后会短暂不一致。 */
@@ -667,6 +684,12 @@ export function renderReport(root, ctx) {
       class: 'btn btn--xs btn--gold',
       text: 'AI 深度精读',
       onclick: () => openFoldableSection('r-export', '#byok-panel'),
+    }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--ghost',
+      text: '127 维显微镜',
+      onclick: () => openFoldableSection('r-archives', '#solo-microscope'),
     }),
     el('button', {
       type: 'button',
@@ -1097,6 +1120,75 @@ export function renderReport(root, ctx) {
     }));
   }
 
+  // Vol.12 九型九芒星环图
+  const ennDims = ['enn_1', 'enn_2', 'enn_3', 'enn_4', 'enn_5', 'enn_6', 'enn_7', 'enn_8', 'enn_9'];
+  const missingEnn = ennDims.filter((d) => !Number.isFinite(report.scores[d]));
+  if (missingEnn.length === 0) {
+    const ennSum = enneagramSummary(report.scores);
+    const ecard = el('div', { class: 'chart-card' });
+    ecard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: '九型人格 · 九芒星环图' }),
+      el('span', { class: 'chart-card__note', text: ennSum.main ? `Vol.12 · ${ennSum.wingCode} ${ennSum.main.short}` : 'Vol.12' }),
+    ]));
+    const eb = el('div', { class: 'chart-card__body' });
+    eb.appendChild(enneagramSvg(report.scores, {
+      color: C.vol12 || C.gold,
+      gold: C.gold,
+      growthColor: C.vol2,
+      stressColor: C.vol1,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+      mirrors: DATA.mirrors,
+    }));
+    ecard.appendChild(eb);
+    expGrid2.appendChild(ecard);
+  } else {
+    expGrid2.appendChild(chartLockCard({
+      title: '九型人格 · 九芒星环图',
+      note: 'Vol.12',
+      need: '完成 Vol.12 底层执念',
+      missing: missingEnn.length,
+      total: ennDims.length,
+    }));
+  }
+
+  // Vol.15 TKI×PAC 冲突剧场
+  const conflictDims = [
+    'tki_competing', 'tki_collaborating', 'tki_compromising', 'tki_avoiding', 'tki_accommodating',
+    'pac_parent', 'pac_adult', 'pac_child',
+  ];
+  const missingConflict = conflictDims.filter((d) => !Number.isFinite(report.scores[d]));
+  if (missingConflict.length === 0) {
+    const cfSum = conflictSummary(report.scores);
+    const fcard = el('div', { class: 'chart-card' });
+    fcard.appendChild(el('div', { class: 'chart-card__head' }, [
+      el('h3', { text: 'TKI × PAC · 冲突剧场图' }),
+      el('span', { class: 'chart-card__note', text: cfSum.tkiPrimary ? `Vol.15 · ${cfSum.tkiPrimary.name}` : 'Vol.15' }),
+    ]));
+    const fb = el('div', { class: 'chart-card__body' });
+    fb.appendChild(conflictSvg(report.scores, {
+      color: C.vol15 || C.gold,
+      gold: C.gold,
+      calmColor: C.vol2,
+      colorText: C.text,
+      colorMuted: C.faint,
+      colorBorder: C.border,
+      bg: C.card,
+    }));
+    fcard.appendChild(fb);
+    expGrid2.appendChild(fcard);
+  } else {
+    expGrid2.appendChild(chartLockCard({
+      title: 'TKI × PAC · 冲突剧场图',
+      note: 'Vol.15',
+      need: '完成 Vol.15 冲突剧场',
+      missing: missingConflict.length,
+      total: conflictDims.length,
+    }));
+  }
+
   // Vol.16 HSP × HSS 神经边缘四象限
   const hspVals = [report.scores.hsp_sensory, report.scores.hsp_emotional].filter(Number.isFinite);
   const hssVals = [report.scores.hss_novelty, report.scores.hss_intensity].filter(Number.isFinite);
@@ -1179,6 +1271,23 @@ export function renderReport(root, ctx) {
   /* ============ 模块 2 · 双面镜 ============ */
   const mirrorSec = el('section', { class: 'rsec', id: 'r-mirror' });
   mirrorSec.appendChild(sec('02', '优势面 × 劣势面 · 双面镜', '点击任一卡片翻转，查看同一股力量的反面与炼金处方'));
+  let allFlipped = false;
+  const flipAllBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--xs btn--ghost mirror-flip-all',
+    id: 'mirror-flip-all',
+    'aria-pressed': 'false',
+    text: '全部翻转看阴影',
+    onclick: () => {
+      allFlipped = !allFlipped;
+      mirrorSec.querySelectorAll('.mirror-card').forEach((card) => {
+        card.classList.toggle('is-flipped', allFlipped);
+      });
+      flipAllBtn.setAttribute('aria-pressed', String(allFlipped));
+      flipAllBtn.textContent = allFlipped ? '恢复正面' : '全部翻转看阴影';
+    },
+  });
+  mirrorSec.appendChild(el('div', { class: 'mirror-toolbar' }, [flipAllBtn]));
 
   const giftBlock = el('div', { style: { marginBottom: '12px', fontSize: '10.5px', letterSpacing: '0.18em', color: 'var(--gold)' }, text: 'SIGNATURE GIFTS · 王牌天赋' });
   mirrorSec.appendChild(giftBlock);
@@ -1236,9 +1345,62 @@ export function renderReport(root, ctx) {
         const name = h.name || DATA.dimMap[h.dim]?.name || h.dim;
         hits.appendChild(el('span', { class: 'dim-hit', text: `${name} ${round(h.score, 0)}` }));
       });
+      hits.appendChild(makeExperimentBtn({
+        source: '跨卷读心',
+        title: c.title,
+        tip: c.advice,
+      }));
       card.appendChild(hits);
+      card.appendChild(makeNoteBox({
+        state: App.state,
+        noteKey: `rule:${c.id}`,
+        placeholder: '记一句触发这条规律时的真实经历（仅存本机，≤300 字）',
+      }));
       crossSec.appendChild(card);
     });
+  }
+
+  /* HA-2 · 临界未触发规则雷达（差 ≤6 分）与下一卷解锁杠杆 */
+  if (completed.length >= 3) {
+    const nearRules = nearMissCrossRules(report.scores, report.mask, DATA.crossRules, completed, { margin: 6, limit: 5 });
+    if (nearRules.length) {
+      const det = el('details', { class: 'cross-nearmiss', id: 'cross-nearmiss' }, [
+        el('summary', {
+          class: 'cross-nearmiss__summary',
+          text: `接近触发的临界规则（差 ≤6 分 · ${nearRules.length} 条）`,
+        }),
+        el('div', { class: 'cross-nearmiss__list' }, nearRules.map((nr) => el('div', { class: 'cross-nearmiss__item' }, [
+          el('div', { class: 'cross-nearmiss__top' }, [
+            el('b', { text: nr.title }),
+            el('span', { class: 'cross-card__tag', text: nr.tag || '' }),
+            el('span', { class: 'cross-nearmiss__gap', text: `最大还差 ${nr.maxGap} 分` }),
+          ]),
+          el('div', { class: 'dim-hits' }, nr.gaps.map((g) => el('span', {
+            class: 'dim-hit',
+            text: `${g.dim === 'mask' ? '社会面具厚度' : (DATA.dimMap[g.dim]?.name || g.dim)} ${g.current}（需 ${g.op}${g.val}，差 ${g.gap}）`,
+          }))),
+        ]))),
+      ]);
+      crossSec.appendChild(det);
+    }
+  }
+  if (completed.length >= 1 && completed.length < VOL_IDS.length) {
+    const leverage = nextVolumeRuleLeverage(report.scores, report.mask, DATA.crossRules, completed);
+    if (leverage.length) {
+      const top = leverage[0];
+      const vMeta = DATA.volumes[top.volId];
+      if (vMeta) {
+        crossSec.appendChild(el('div', { class: 'cross-leverage', id: 'cross-leverage' }, [
+          el('div', {}, [
+            el('b', { text: `跨卷补卷杠杆：启封 Vol.${vMeta.index}《${vMeta.title}》` }),
+            el('p', {
+              text: `结合你现有分数，补完这一卷后预计有 ${top.count} 条跨卷规则进入触发窗口${top.rules.length ? `（如「${top.rules.map((r) => r.title).slice(0, 2).join('」「')}」）` : ''}。`,
+            }),
+          ]),
+          el('a', { class: 'btn btn--sm btn--solid', href: `#/vol/${top.volId}`, text: `去启封 Vol.${vMeta.index} →` }),
+        ]));
+      }
+    }
   }
   wrap.appendChild(crossSec);
 
@@ -1319,29 +1481,67 @@ export function renderReport(root, ctx) {
   const maskLab = maskAnatomySection({ state: effState, report, DATA, colors: labColors });
   if (maskLab) wrap.appendChild(maskLab);
 
-  const sandbox = sandboxSection({ scores: report.scores, colors: labColors });
+  const sandbox = sandboxSection({
+    scores: report.scores,
+    colors: labColors,
+    DATA,
+    completedVolumes: completed,
+    mask: report.mask,
+  });
   if (sandbox) wrap.appendChild(sandbox);
 
   const parliament = parliamentSection({ scores: report.scores });
   if (parliament) wrap.appendChild(parliament);
 
   const timeline = timelineSection({
-    state,
+    state: effState,
     scores: report.scores,
     colors: labColors,
     dimMap: DATA.dimMap,
     dimOrder: DATA.dimOrder,
+    archetype: arch?.name || '',
+    maskValue: report.mask?.value ?? null,
+    nickname,
   });
   if (timeline) wrap.appendChild(timeline);
 
-  /* ============ 模块 5 · 分卷档案 ============ */
+  /* ============ 模块 5 · 127 维全息显微镜 & 分卷档案 ============ */
   const archSec = el('section', { class: 'rsec', id: 'r-archives' });
-  archSec.appendChild(sec('05', '分卷深度档案', `${completed.length} / ${VOL_IDS.length} 卷已归档 · 共 ${DATA.dimOrder.length} 个维度`));
+  archSec.appendChild(sec('05', '全息 127 维显微镜与分卷档案', `已测 ${measuredDims.length} / ${DATA.dimOrder.length} 维 · ${completed.length} / ${VOL_IDS.length} 卷已归档`));
 
-  /* 只渲染「这一卷真的测出了维度」的卷宗。
-     之前是遍历 completedVolumes，遇到「卷被标记完成但分数里没有它的维度」
-     （导入存档码、或中途清过 computedScores）就会输出一张只有表头、
-     0 行数据的空表格。 */
+  const archViewTabs = el('div', { class: 'solo-micro__viewtabs' });
+  const microHost = el('div', { class: 'solo-micro__host', id: 'solo-microscope' });
+  const legacyHost = el('div', { class: 'solo-legacy-host', style: { display: 'none' } });
+  const tabMicro = el('button', {
+    type: 'button',
+    class: 'cmp-pill is-on',
+    text: '显微镜探索',
+    onclick: () => {
+      tabMicro.classList.add('is-on');
+      tabLegacy.classList.remove('is-on');
+      microHost.style.display = '';
+      legacyHost.style.display = 'none';
+    },
+  });
+  const tabLegacy = el('button', {
+    type: 'button',
+    class: 'cmp-pill',
+    text: '按卷传统明细表',
+    onclick: () => {
+      tabLegacy.classList.add('is-on');
+      tabMicro.classList.remove('is-on');
+      legacyHost.style.display = '';
+      microHost.style.display = 'none';
+    },
+  });
+  archViewTabs.appendChild(tabMicro);
+  archViewTabs.appendChild(tabLegacy);
+  archSec.appendChild(archViewTabs);
+
+  microHost.appendChild(buildSoloMicroscope({ state: effState, report, DATA }));
+  archSec.appendChild(microHost);
+
+  /* 只渲染「这一卷真的测出了维度」的卷宗。 */
   const archivable = completed.filter((vid) => {
     const vol = DATA.volumes[vid];
     if (!vol) return false;
@@ -1349,11 +1549,7 @@ export function renderReport(root, ctx) {
   });
 
   if (!archivable.length) {
-    archSec.replaceChild(
-      sec('05', '分卷深度档案', '还没有任何一卷测出维度'),
-      archSec.firstElementChild,
-    );
-    archSec.appendChild(el('div', { class: 'empty' }, [
+    legacyHost.appendChild(el('div', { class: 'empty' }, [
       el('h3', { text: '还没有可归档的卷宗' }),
       el('p', { text: '完成任意一卷后，这里会按卷列出该卷测出的全部维度与分数。' }),
     ]));
@@ -1391,32 +1587,40 @@ export function renderReport(root, ctx) {
     ]);
     box.appendChild(head);
     box.appendChild(dimTable(dims, DATA.mirrors));
-    archSec.appendChild(box);
+    legacyHost.appendChild(box);
   });
 
   if (completed.length < VOL_IDS.length) {
-    archSec.appendChild(el('div', { class: 'empty' }, [
+    legacyHost.appendChild(el('div', { class: 'empty' }, [
       el('h3', { text: `还有 ${VOL_IDS.length - completed.length} 卷未启封` }),
       el('p', { text: `每一卷都会补上一块此前缺失的拼图。全部完成时，${DATA.dimOrder.length} 维图谱才会真正闭合。` }),
       el('a', { class: 'btn', href: '#/', text: '前往卷宗大厅' }),
     ]));
   }
-  foldableSection(archSec, { summary: '展开分卷深度档案' });
+  archSec.appendChild(legacyHost);
+  foldableSection(archSec, { summary: '展开 127 维显微镜与分卷档案' });
   wrap.appendChild(archSec);
 
-  /* ============ 模块 6 · 使用说明书 ============ */
+  /* ============ 模块 6 · 使用说明书 & 炼金微实验本 ============ */
   const manualSec = el('section', { class: 'rsec', id: 'r-manual' });
-  manualSec.appendChild(sec('06', '人生使用说明书', '基于当前已测维度的生态位推演'));
+  manualSec.appendChild(sec('06', '人生使用说明书', '基于当前已测维度的生态位推演与 30 天炼金实验本'));
+  manualSec.appendChild(buildExperimentTracker());
 
   const mg = el('div', { class: 'manual-grid' });
 
-  const mk = (title, items, icon) => {
+  const mk = (title, items, icon, withExpBtn = false) => {
     const c = el('div', { class: 'manual-card' });
     c.appendChild(el('div', { class: 'manual-card__ico', html: icon }));
     c.appendChild(el('h4', { text: title }));
     if (Array.isArray(items) && items.length) {
       const ul = el('ul');
-      items.forEach((t) => ul.appendChild(el('li', { text: t })));
+      items.forEach((t) => {
+        const li = el('li', {}, [el('span', { text: t })]);
+        if (withExpBtn) {
+          li.appendChild(makeExperimentBtn({ source: '说明书', title, tip: t }));
+        }
+        ul.appendChild(li);
+      });
       c.appendChild(ul);
     } else {
       c.appendChild(el('p', { text: '完成更多卷宗后，这里会自动补全。' }));
@@ -1427,10 +1631,10 @@ export function renderReport(root, ctx) {
   mg.appendChild(mk('最契合的事业生态位', report.manual.occupation, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>'));
   mg.appendChild(mk('灵魂同频的伴侣 / 挚友', report.manual.partner, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9Z"/></svg>'));
   mg.appendChild(mk('绝对避雷的人际毒药', report.manual.toxic, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="9"/><path d="M8 8l8 8M16 8l-8 8"/></svg>'));
-  mg.appendChild(mk('专属行动处方', report.manual.actions, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M12 3v18M5 8h14M5 16h14"/></svg>'));
+  mg.appendChild(mk('专属行动处方', report.manual.actions, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M12 3v18M5 8h14M5 16h14"/></svg>', true));
 
   if (report.manual.pressureBrake) {
-    mg.appendChild(mk('高压时刻的唯一刹车', [report.manual.pressureBrake], '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'));
+    mg.appendChild(mk('高压时刻的唯一刹车', [report.manual.pressureBrake], '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>', true));
   }
 
   if (report.values?.length) {
@@ -1522,6 +1726,19 @@ export function renderReport(root, ctx) {
           btn.disabled = false;
         },
       }),
+      el('button', {
+        class: 'btn btn--sm btn--ghost',
+        type: 'button',
+        text: '定制并预览',
+        onclick: () => openPosterPreviewDialog({
+          title: '定制并预览社交精简卡',
+          defaultTheme: App.theme,
+          filenamePrefix: 'human-atlas-card',
+          renderCanvas: ({ theme, privacy }) => drawPoster(reportForExport, {
+            long: false, theme, nickname, privacy,
+          }),
+        }),
+      }),
     ],
   ));
 
@@ -1571,6 +1788,19 @@ export function renderReport(root, ctx) {
           btn.disabled = false;
         },
       }),
+      el('button', {
+        class: 'btn btn--sm btn--ghost',
+        type: 'button',
+        text: '预览 / 脱敏',
+        onclick: () => openPosterPreviewDialog({
+          title: '定制并预览双态对比战报',
+          defaultTheme: App.theme,
+          filenamePrefix: 'human-atlas-dual',
+          renderCanvas: ({ theme, privacy }) => drawDualStatePoster(reportForExport, {
+            theme, nickname, sandbox: dualSandbox, dimMap: DATA.dimMap, privacy,
+          }),
+        }),
+      }),
     ],
   ));
 
@@ -1602,14 +1832,15 @@ export function renderReport(root, ctx) {
 
   expGrid.appendChild(expCard(
     '杂志级白皮书 · PDF',
-    'A4 分页排版，含全部矢量图表。在打印面板中选择「存储为 PDF」。',
+    'A4 分页排版，支持精简典藏版（约 5 页）与完整白皮书自由编排。',
     [el('button', {
       class: 'btn btn--sm',
       type: 'button',
+      id: 'report-print-btn',
       text: '打印 / 导出 PDF',
-      onclick: () => {
-        setTimeout(() => window.print(), 200);
-      },
+      onclick: () => openPrintComposerDialog(() => {
+        setTimeout(() => window.print(), 180);
+      }),
     })],
   ));
 
@@ -1622,7 +1853,14 @@ export function renderReport(root, ctx) {
         type: 'button',
         text: '下载',
         onclick: () => {
-          const name = downloadMarkdown(reportForExport, { nickname });
+          const name = downloadMarkdown(reportForExport, {
+            nickname,
+            experiments: loadExperiments(),
+            timeline: loadMeta().archives,
+            notes: App.state.notes || {},
+            volumes: DATA.volumes,
+            crossRules: DATA.crossRules,
+          });
           toast(`已保存 ${name}`);
         },
       }),
@@ -1630,7 +1868,14 @@ export function renderReport(root, ctx) {
         class: 'btn btn--sm btn--ghost',
         type: 'button',
         text: '复制',
-        onclick: () => copyMarkdown(reportForExport, { nickname }),
+        onclick: () => copyMarkdown(reportForExport, {
+          nickname,
+          experiments: loadExperiments(),
+          timeline: loadMeta().archives,
+          notes: App.state.notes || {},
+          volumes: DATA.volumes,
+          crossRules: DATA.crossRules,
+        }),
       }),
     ],
   ));
@@ -1643,7 +1888,7 @@ export function renderReport(root, ctx) {
       type: 'button',
       text: '生成存档码',
       onclick: () => {
-        openSoulDialog(encodeSoulCode(state, DATA.dimOrder), state);
+        openSoulDialog(encodeSoulCode(effState, DATA.dimOrder), effState);
       },
     })],
   ));
@@ -1686,16 +1931,16 @@ export function renderReport(root, ctx) {
   ));
 
   expGrid.appendChild(expCard(
-    '完整备份 · JSON',
-    '包含每题作答与遥测数据，可用于跨年演化对比。',
+    '全量档案馆备份 · JSON',
+    '打包作答、遥测、关系簿、时光库与炼金实验本（v4.1，绝不含任何 BYOK API Key）。',
     [el('button', {
       class: 'btn btn--sm btn--ghost',
       type: 'button',
-      text: '下载 JSON',
+      text: '下载全量备份',
       onclick: () => {
-        const json = exportJSON(state);
-        downloadText(`human-atlas-backup-${Date.now()}.json`, json, 'application/json;charset=utf-8');
-        toast('备份已下载');
+        const json = exportFullBundle(state);
+        downloadText(`human-atlas-backup-${Date.now()}.atlas.json`, json, 'application/json;charset=utf-8');
+        toast('全量备份已下载（不含 API Key）');
       },
     })],
   ));
@@ -1703,24 +1948,28 @@ export function renderReport(root, ctx) {
   expSec.appendChild(expGrid);
 
   /* 可选：浏览器直连 AI 深谈面板（BYOK / 本地 Ollama，默认零联网） */
-  expSec.appendChild(buildByokPanel({
-    report: reportForExport,
-    nickname,
-    answersByVolume: state.answersByVolume || {},
-    telemetry: state.telemetry || {},
-    volumes: DATA.volumes,
-    mask: effState.maskDetail || null,
-    topValues: report.values || [],
-  }));
-
-  // 打印页脚
-  expSec.appendChild(el('div', {
-    class: 'print-colophon',
-    text: 'THE HUMAN ATLAS · 本报告由本地浏览器生成，所有作答均未离开你的设备',
+  expSec.appendChild(createByokPanel({
+    scope: 'solo',
+    id: 'byok-panel',
+    getPrompt: ({ focusQuestion }) => buildStructuredPrompt(reportForExport, {
+      nickname,
+      answersByVolume: state.answersByVolume || {},
+      telemetry: state.telemetry || {},
+      volumes: DATA.volumes,
+      mask: effState.maskDetail || null,
+      topValues: report.values || [],
+      focusQuestion,
+    }),
   }));
 
   foldableSection(expSec, { summary: '展开导出工作室' });
   wrap.appendChild(expSec);
+
+  // 打印页脚放在 #r-export 之外，确保打印隐藏导出面板后仍保留页脚
+  wrap.appendChild(el('div', {
+    class: 'print-colophon',
+    text: 'THE HUMAN ATLAS · 本报告由本地浏览器生成，所有作答均未离开你的设备',
+  }));
 
   /* ============ 动态章节编号 + 导航对齐（根治 ReportView/LabView 序号撞车） ============ */
   const navLabels = {
@@ -1745,6 +1994,7 @@ export function renderReport(root, ctx) {
     }
   });
   navSlot.appendChild(reportNav(liveSections));
+  mountReportToc(wrap, liveSections);
 
   /* ---------- 底部 ---------- */
   wrap.appendChild(el('div', { class: 'report-actions' }, [
@@ -1762,486 +2012,786 @@ export function renderReport(root, ctx) {
 }
 
 /* ------------------------------------------------------------
-   浏览器直连 AI 深谈（BYOK / Ollama）
+   HA-8 · 报告长卷粘性悬浮目录（宽屏细线轨道 + 窄屏胶囊）
    ------------------------------------------------------------ */
 
-function renderInlineMd(container, text) {
-  parseInlineMarkdown(text).forEach((tok) => {
-    if (tok.type === 'strong') container.appendChild(el('strong', { text: tok.value }));
-    else if (tok.type === 'code') container.appendChild(el('code', { class: 'byok-code', text: tok.value }));
-    else container.appendChild(document.createTextNode(tok.value));
-  });
-}
+function mountReportToc(wrap, liveSections) {
+  if (!Array.isArray(liveSections) || liveSections.length < 2) return;
+  // 移除可能残留的旧目录节点
+  document.querySelectorAll('.report-toc, .report-toc-fab').forEach((n) => n.remove());
 
-function renderSafeMarkdown(container, md) {
-  container.innerHTML = '';
-  const blocks = parseMarkdownBlocks(md);
-  if (!blocks.length) {
-    container.appendChild(el('p', { class: 'byok-md__empty', text: '（等待模型输出…）' }));
-    return;
-  }
-  blocks.forEach((b) => {
-    if (b.type === 'heading') {
-      const tag = `h${Math.min(4, Math.max(2, b.level + 1))}`;
-      const h = el(tag, { class: `byok-md__h byok-md__h--${b.level}` });
-      renderInlineMd(h, b.text);
-      container.appendChild(h);
-    } else if (b.type === 'hr') {
-      container.appendChild(el('hr', { class: 'byok-md__hr' }));
-    } else if (b.type === 'blockquote') {
-      const q = el('blockquote', { class: 'byok-md__quote' });
-      renderInlineMd(q, b.text);
-      container.appendChild(q);
-    } else if (b.type === 'ul' || b.type === 'ol') {
-      const lst = el(b.type, { class: 'byok-md__list' });
-      b.items.forEach((it) => {
-        const li = el('li');
-        renderInlineMd(li, it);
-        lst.appendChild(li);
-      });
-      container.appendChild(lst);
-    } else {
-      const p = el('p', { class: 'byok-md__p' });
-      const lines = b.text.split('\n');
-      lines.forEach((ln, idx) => {
-        if (idx > 0) p.appendChild(el('br'));
-        renderInlineMd(p, ln);
-      });
-      container.appendChild(p);
-    }
-  });
-}
+  const rail = el('nav', { class: 'report-toc no-print', 'aria-label': '报告章节目录' });
+  const progWrap = el('div', { class: 'report-toc__progress' });
+  const progBar = el('i', { class: 'report-toc__bar' });
+  progWrap.appendChild(progBar);
+  rail.appendChild(progWrap);
 
-function buildByokPanel({
-  report, nickname, answersByVolume, telemetry, volumes, mask, topValues,
-}) {
-  const cfg = loadByokConfig();
-  let controller = null;
-  let sessionId = `byok_${Date.now()}`;
-  let activeTemplate = BYOK_FOCUS_TEMPLATES[0];
-  let turns = [];       // [{ role: 'user'|'assistant', label, content }]
-  let apiMessages = []; // 发送给 OpenAI 兼容端的完整上下文
-  let histories = loadByokHistory();
-
-  const panel = el('div', { class: 'byok-panel', id: 'byok-panel' });
-  panel.appendChild(el('div', { class: 'byok-panel__head' }, [
-    el('div', {}, [
-      el('div', { class: 'byok-panel__title', text: '可选 · 浏览器直连 AI 深谈（自带 Key / 本地 Ollama）' }),
-      el('p', {
-        class: 'byok-panel__note',
-        text: '默认完全零联网；仅在你点击发送时，直接向你填写的 OpenAI 兼容接口发送确定性密文（已内置刻度防误读与写作纪律）。API Key 默认仅存于当前标签页 sessionStorage，会话历史仅保留最近 3 条且绝不含 Key。',
-      }),
-    ]),
-  ]));
-
-  const urlInput = el('input', {
-    class: 'byok-input',
-    type: 'url',
-    value: cfg.baseUrl,
-    placeholder: 'https://api.deepseek.com/v1 或 http://localhost:11434/v1',
-  });
-  const modelInput = el('input', {
-    class: 'byok-input',
-    type: 'text',
-    value: cfg.model,
-    placeholder: 'deepseek-chat / gpt-4o-mini / qwen2.5:14b',
-  });
-  const keyInput = el('input', {
-    class: 'byok-input',
-    type: 'password',
-    value: cfg.apiKey,
-    autocomplete: 'off',
-    placeholder: '填入你的 API Key（本地 Ollama 可留空）',
-  });
-  const rememberCheck = el('input', {
-    type: 'checkbox',
-    checked: cfg.rememberKey,
-  });
-  const focusInput = el('textarea', {
-    class: 'byok-textarea',
-    rows: 2,
-    value: activeTemplate.prompt,
-    placeholder: '输入你想深挖的现实问题，或直接点选上方主题模板…',
-  });
-  const followInput = el('textarea', {
-    class: 'byok-textarea',
-    rows: 2,
-    placeholder: '继续追问上一轮分析：例如「如果我在周日晚上遇到这个触发点，第一句话该怎么说？」',
-  });
-
-  const persist = () => saveByokConfig({
-    baseUrl: urlInput.value,
-    model: modelInput.value,
-    apiKey: keyInput.value,
-    rememberKey: rememberCheck.checked,
-  });
-  [urlInput, modelInput, keyInput, rememberCheck].forEach((inp) => {
-    inp.addEventListener('change', persist);
-  });
-
-  // 主题分析模板
-  const tplRow = el('div', { class: 'byok-templates' }, [
-    el('span', { class: 'byok-presets__label', text: '深谈主题：' }),
-  ]);
-  const tplButtons = BYOK_FOCUS_TEMPLATES.map((tpl) => {
+  const railBtns = new Map();
+  const listEl = el('div', { class: 'report-toc__list' });
+  liveSections.forEach((s, idx) => {
     const b = el('button', {
       type: 'button',
-      class: `btn btn--sm btn--ghost byok-tpl${tpl.id === activeTemplate.id ? ' is-on' : ''}`,
-      text: tpl.label,
-      onclick: () => {
-        activeTemplate = tpl;
-        focusInput.value = tpl.prompt;
-        tplButtons.forEach((x, idx) => x.classList.toggle('is-on', BYOK_FOCUS_TEMPLATES[idx].id === tpl.id));
-      },
-    });
-    tplRow.appendChild(b);
-    return b;
+      class: `report-toc__item${idx === 0 ? ' is-on' : ''}`,
+      dataset: { target: s.id },
+      onclick: () => openFoldableSection(s.id),
+    }, [
+      el('span', { class: 'report-toc__no', text: String(idx + 1).padStart(2, '0') }),
+      el('span', { class: 'report-toc__label', text: s.label }),
+    ]);
+    railBtns.set(s.id, b);
+    listEl.appendChild(b);
   });
-  panel.appendChild(tplRow);
+  rail.appendChild(listEl);
+  rail.appendChild(el('button', {
+    type: 'button',
+    class: 'report-toc__top',
+    text: '↑ 回到封面',
+    onclick: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+  }));
 
-  // 预设切换
-  const presets = el('div', { class: 'byok-presets' }, [
-    el('span', { class: 'byok-presets__label', text: '快速预设：' }),
-    ...BYOK_PRESETS.map((p) => el('button', {
+  // 窄屏浮动胶囊
+  const fabWrap = el('div', { class: 'report-toc-fab no-print' });
+  const fabMenu = el('div', { class: 'report-toc-fab__menu', style: { display: 'none' } });
+  const fabLabel = el('span', { text: `目录 · 01/${String(liveSections.length).padStart(2, '0')}` });
+  const fabBtn = el('button', {
+    type: 'button',
+    class: 'report-toc-fab__btn',
+    'aria-expanded': 'false',
+    onclick: () => {
+      const open = fabMenu.style.display === 'none';
+      fabMenu.style.display = open ? 'flex' : 'none';
+      fabBtn.setAttribute('aria-expanded', String(open));
+    },
+  }, [fabLabel]);
+
+  fabMenu.appendChild(el('button', {
+    type: 'button',
+    class: 'report-toc-fab__item',
+    text: '↑ 回到封面',
+    onclick: () => {
+      fabMenu.style.display = 'none';
+      fabBtn.setAttribute('aria-expanded', 'false');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+  }));
+  liveSections.forEach((s, idx) => {
+    fabMenu.appendChild(el('button', {
       type: 'button',
-      class: 'btn btn--sm btn--ghost byok-preset',
-      text: p.label,
+      class: 'report-toc-fab__item',
+      text: `${String(idx + 1).padStart(2, '0')} · ${s.label}`,
       onclick: () => {
-        urlInput.value = p.baseUrl;
-        modelInput.value = p.model;
-        persist();
-        toast(`已填入 ${p.label} 预设`);
-      },
-    })),
-    el('button', {
-      type: 'button',
-      class: 'btn btn--sm btn--ghost',
-      text: '清除已存 Key',
-      onclick: () => {
-        clearByokKey();
-        keyInput.value = '';
-        rememberCheck.checked = false;
-        toast('本地保存的 Key 已清除');
-      },
-    }),
-  ]);
-  panel.appendChild(presets);
-
-  const form = el('div', { class: 'byok-form' }, [
-    el('label', { class: 'byok-field' }, [
-      el('span', { text: 'API Base URL' }),
-      urlInput,
-    ]),
-    el('label', { class: 'byok-field' }, [
-      el('span', { text: '模型名称（Model）' }),
-      modelInput,
-    ]),
-    el('label', { class: 'byok-field byok-field--wide' }, [
-      el('span', { text: 'API Key（浏览器本地发送，不经过本站服务器）' }),
-      keyInput,
-    ]),
-    el('label', { class: 'byok-check' }, [
-      rememberCheck,
-      el('span', { text: '将 Key 保存在本机 localStorage（仅私人设备建议勾选）' }),
-    ]),
-    el('label', { class: 'byok-field byok-field--wide' }, [
-      el('span', { text: '首轮深谈切入点（可编辑）' }),
-      focusInput,
-    ]),
-  ]);
-  panel.appendChild(form);
-
-  const statusLine = el('div', { class: 'byok-status', text: '' });
-  const threadBox = el('div', { class: 'byok-thread', style: { display: 'none' } });
-  const followBox = el('div', { class: 'byok-follow', style: { display: 'none' } });
-  const historyBox = el('div', { class: 'byok-history' });
-
-  const formatThreadMarkdown = () => turns.map((t) => (
-    t.role === 'user'
-      ? `## 提问${t.label ? ` · ${t.label}` : ''}\n\n${t.content}`
-      : `## AI 深谈回应\n\n${t.content}`
-  )).join('\n\n---\n\n');
-
-  const renderThread = () => {
-    threadBox.innerHTML = '';
-    if (!turns.length) {
-      threadBox.style.display = 'none';
-      followBox.style.display = 'none';
-      return;
-    }
-    threadBox.style.display = 'flex';
-    followBox.style.display = 'flex';
-    turns.forEach((t, idx) => {
-      const bubble = el('article', { class: `byok-turn byok-turn--${t.role}` });
-      bubble.appendChild(el('div', {
-        class: 'byok-turn__role',
-        text: t.role === 'user'
-          ? (t.label ? `提问 · ${t.label}` : `追问 #${Math.ceil((idx + 1) / 2)}`)
-          : `咨询师回应 · ${modelInput.value.trim() || 'AI'}`,
-      }));
-      const body = el('div', { class: 'byok-md' });
-      renderSafeMarkdown(body, t.content);
-      bubble.appendChild(body);
-      threadBox.appendChild(bubble);
-    });
-  };
-
-  const renderHistory = () => {
-    historyBox.innerHTML = '';
-    if (!histories.length) return;
-    historyBox.appendChild(el('span', { class: 'byok-presets__label', text: '最近深谈：' }));
-    histories.forEach((h) => {
-      historyBox.appendChild(el('button', {
-        type: 'button',
-        class: 'btn btn--sm btn--ghost byok-hist-btn',
-        text: `${h.title}（${Math.ceil(h.turns.length / 2)}轮）`,
-        onclick: () => {
-          sessionId = h.id;
-          turns = h.turns.map((x) => ({ ...x }));
-          apiMessages = [
-            { role: 'system', content: `${SYSTEM_PROMPT_TEXT}` },
-            ...turns.map((x) => ({ role: x.role, content: x.content })),
-          ];
-          renderThread();
-          copyReplyBtn.disabled = false;
-          downloadReplyBtn.disabled = false;
-          statusLine.textContent = `已载入历史深谈「${h.title}」（${h.model || '本地缓存'}）`;
-        },
-      }));
-    });
-    historyBox.appendChild(el('button', {
-      type: 'button',
-      class: 'btn btn--sm btn--ghost',
-      text: '清空历史',
-      onclick: () => {
-        clearByokHistory();
-        histories = [];
-        renderHistory();
-        toast('已清除本地深谈历史');
+        fabMenu.style.display = 'none';
+        fabBtn.setAttribute('aria-expanded', 'false');
+        openFoldableSection(s.id);
       },
     }));
+  });
+  fabWrap.appendChild(fabMenu);
+  fabWrap.appendChild(fabBtn);
+
+  wrap.appendChild(rail);
+  document.body.appendChild(fabWrap);
+
+  const setActive = (id) => {
+    const idx = liveSections.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    railBtns.forEach((btn, key) => btn.classList.toggle('is-on', key === id));
+    fabLabel.textContent = `目录 · ${String(idx + 1).padStart(2, '0')}/${String(liveSections.length).padStart(2, '0')}`;
   };
 
-  const SYSTEM_PROMPT_TEXT = [
-    '你是一位克制、犀利、基于心理测量数据与作答犹豫证据进行分析的深度咨询师。不要阿谀奉承，不要输出星座鸡汤，严格围绕具体分数、矛盾结构与可验证微行动给出中文回应。',
-    SCALE_GUARD,
-    WRITING_LORE_COMPACT,
-  ].join('\n\n');
+  let observer = null;
+  if (typeof IntersectionObserver !== 'undefined') {
+    observer = new IntersectionObserver((entries) => {
+      const visible = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible[0]?.target?.id) setActive(visible[0].target.id);
+    }, { rootMargin: '-18% 0px -62% 0px', threshold: 0 });
+    liveSections.forEach((s) => {
+      const node = document.getElementById(s.id);
+      if (node) observer.observe(node);
+    });
+  }
 
-  const copyReplyBtn = el('button', {
+  const onScroll = () => {
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const pct = clamp((window.scrollY / max) * 100, 0, 100);
+    progBar.style.width = `${pct.toFixed(1)}%`;
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  const cleanup = () => {
+    if (observer) observer.disconnect();
+    window.removeEventListener('scroll', onScroll);
+    fabWrap.remove();
+  };
+  window.addEventListener('hashchange', cleanup, { once: true });
+}
+
+/* ------------------------------------------------------------
+   HA-1 · 封面 36 原型双轨星图抽屉（懒构建，零首屏开销）
+   ------------------------------------------------------------ */
+
+function buildDualTrackArchDrawer(effState, DATA) {
+  const list = DATA?.archetypes?.archetypes || [];
+  if (!list.length) return null;
+
+  const wrap = el('div', { class: 'arch-drawer', id: 'arch-dual-drawer' });
+  const body = el('div', { class: 'arch-drawer__body', style: { display: 'none' } });
+  let built = false;
+
+  const toggleBtn = el('button', {
     type: 'button',
-    class: 'btn btn--sm btn--ghost',
-    text: '复制对话全文',
-    disabled: true,
-    onclick: async () => {
-      const text = formatThreadMarkdown();
-      if (!text) return;
-      try {
-        await navigator.clipboard.writeText(text);
-        toast('已复制深谈全文');
-      } catch {
-        downloadText(`human-atlas-ai-reply-${Date.now()}.md`, text, 'text/markdown;charset=utf-8');
-        toast('已下载深谈文本');
-      }
-    },
-  });
-  const downloadReplyBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--ghost',
-    text: '下载 .md',
-    disabled: true,
+    class: 'arch-drawer__toggle',
+    'aria-expanded': 'false',
+    text: `查看 ${list.length} 原型全景与双轨对照 ▾`,
     onclick: () => {
-      const text = formatThreadMarkdown();
-      if (!text) return;
-      downloadText(`human-atlas-ai-reply-${Date.now()}.md`, text, 'text/markdown;charset=utf-8');
-      toast('已下载深谈 Markdown');
-    },
-  });
-  const testBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--ghost',
-    text: '测试连通性',
-    onclick: async () => {
-      persist();
-      const base = urlInput.value.trim();
-      const mod = modelInput.value.trim();
-      const key = keyInput.value.trim();
-      if (!base || !mod) {
-        statusLine.textContent = '请先填写 API Base URL 与模型名称。';
-        return;
+      const open = body.style.display === 'none';
+      if (open && !built) {
+        fillDualTrackArchBody(body, effState, DATA);
+        built = true;
       }
-      testBtn.disabled = true;
-      statusLine.textContent = `正在探测 ${mod} 连通性…`;
-      try {
-        await testOpenAIConnection({ baseUrl: base, apiKey: key, model: mod });
-        statusLine.textContent = `连通成功：${mod} 已就绪，可开始深谈。`;
-      } catch (err) {
-        statusLine.textContent = `连通失败：${err?.message || String(err)}（注意部分接口限制浏览器 CORS，可改用 Ollama 或复制上方密文）`;
-      } finally {
-        testBtn.disabled = false;
-      }
-    },
-  });
-  const stopBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--ghost',
-    text: '停止生成',
-    disabled: true,
-    onclick: () => {
-      if (controller) controller.abort();
+      body.style.display = open ? 'block' : 'none';
+      toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggleBtn.textContent = open
+        ? `收起 ${list.length} 原型全景与双轨对照 ▴`
+        : `查看 ${list.length} 原型全景与双轨对照 ▾`;
     },
   });
 
-  const validateEndpoint = () => {
-    const base = urlInput.value.trim();
-    const mod = modelInput.value.trim();
-    const key = keyInput.value.trim();
-    const isLocal = /localhost|127\.0\.0\.1/.test(base);
-    if (!base || !mod) {
-      statusLine.textContent = '请先填写 API Base URL 与模型名称。';
-      return null;
+  wrap.appendChild(toggleBtn);
+  wrap.appendChild(body);
+  return wrap;
+}
+
+function fillDualTrackArchBody(container, effState, DATA) {
+  const dt = matchDualTrackArchetypes(
+    effState.computedScores || {},
+    effState.zScores || {},
+    DATA.archetypes,
+    DATA.dimMap,
+  );
+  const absBest = dt.abs?.best || null;
+  const zBest = dt.zTrack?.best || null;
+
+  // 双轨对比卡
+  const dualRow = el('div', { class: 'arch-dual-grid' });
+  const makeTrackCard = (kicker, best, emptyText, accentCls) => el('div', { class: `arch-dual-card ${accentCls}` }, [
+    el('span', { class: 'arch-dual-card__kicker', text: kicker }),
+    el('h3', { text: best ? best.name : '暂未解锁' }),
+    best
+      ? el('div', { class: 'arch-dual-card__meta', text: `拟合度 ${Math.round(best.fit)}% · 覆盖率 ${Math.round((best.coverage || 0) * 100)}%` })
+      : null,
+    el('p', { text: best ? (best.psych_tag || best.verdict) : emptyText }),
+  ]);
+  dualRow.appendChild(makeTrackCard(
+    'ABSOLUTE TRACK · 绝对分原型（行为表象）',
+    absBest,
+    '继续完成更多卷宗以达到 60% 覆盖闸门。',
+    'is-abs',
+  ));
+  dualRow.appendChild(makeTrackCard(
+    'Z-SPIKE TRACK · 个人尖峰 Z 轨原型（相对结构）',
+    zBest,
+    '需要更多已测维度以计算个人内部尖峰 Z 轨。',
+    'is-z',
+  ));
+  container.appendChild(dualRow);
+
+  if (dt.diverged && absBest && zBest) {
+    container.appendChild(el('p', {
+      class: 'arch-dual-note',
+      text: `双轨分叉解读：你整体绝对分分布更贴近「${absBest.name}」，但相对你自身基线最尖锐突出的一面更接近「${zBest.name}」——温和型或极速档用户常在这里看到被平均分掩盖的真正锋芒。`,
+    }));
+  } else if (absBest && zBest && absBest.id === zBest.id) {
+    container.appendChild(el('p', {
+      class: 'arch-dual-note',
+      text: `双轨一致：你的绝对分表象与个人相对尖峰同时指向「${absBest.name}」，人格结构锋芒高度统一。`,
+    }));
+  }
+
+  // 36 原型筛选与榜单
+  let filter = 'all';
+  const filters = [
+    { id: 'all', label: `全部 ${dt.abs?.ranked?.length || 0} 个` },
+    { id: 'eligible', label: `已达 60% 覆盖闸门（${(dt.abs?.ranked || []).filter((r) => r.eligible).length}）` },
+    { id: 'near', label: `差 1 卷解锁（${dt.nearUnlock.filter((r) => r.missingVolumes.length <= 1).length}）` },
+  ];
+  const filterRow = el('div', { class: 'arch-filter-row' });
+  const grid = el('div', { class: 'arch-all-grid' });
+  const nearMap = new Map(dt.nearUnlock.map((r) => [r.id, r]));
+
+  const paintGrid = () => {
+    grid.innerHTML = '';
+    const ranked = dt.abs?.ranked || [];
+    const shown = ranked.filter((r) => {
+      if (filter === 'eligible') return r.eligible;
+      if (filter === 'near') {
+        const nr = nearMap.get(r.id);
+        return Boolean(nr && nr.missingVolumes.length <= 1);
+      }
+      return true;
+    });
+    if (!shown.length) {
+      grid.appendChild(el('p', { class: 'sandbox__hint', text: '当前筛选条件下没有匹配的原型。' }));
+      return;
     }
-    if (!isLocal && !key) {
-      statusLine.textContent = '远程接口需要填写 API Key（若使用本地 Ollama 请点击上方「Ollama 本地」预设）。';
-      return null;
-    }
-    return { base, mod, key };
+    shown.forEach((r) => {
+      const covPct = Math.round((r.coverage || 0) * 100);
+      const reqEntries = [
+        ...Object.entries(r.weights || {}).map(([d, w]) => ({ d, w, inv: w < 0 })),
+        ...Object.entries(r.negWeights || {}).map(([d, w]) => ({ d, w: -Math.abs(w), inv: true })),
+      ].slice(0, 5);
+      const nr = nearMap.get(r.id);
+      const card = el('div', { class: `arch-mini${r.eligible ? ' is-eligible' : ''}${absBest?.id === r.id ? ' is-top' : ''}` }, [
+        el('div', { class: 'arch-mini__top' }, [
+          el('b', { text: r.name }),
+          el('span', { class: 'arch-mini__fit', text: `${Math.round(r.fit)}%` }),
+        ]),
+        el('div', { class: 'arch-mini__latin', text: r.latin || '' }),
+        el('div', { class: 'arch-mini__bar' }, [
+          el('i', { style: { width: `${clamp(covPct, 0, 100)}%` } }),
+        ]),
+        el('div', {
+          class: 'arch-mini__cov',
+          text: `覆盖 ${covPct}%${r.eligible ? ' · 已解锁' : ' · 待补测'}`,
+        }),
+        el('div', { class: 'arch-mini__dims' }, reqEntries.map(({ d, inv }) => {
+          const hit = Number.isFinite(effState.computedScores?.[d]);
+          const nm = DATA.dimMap?.[d]?.name || d;
+          return el('span', {
+            class: `arch-dim-pill${hit ? ' is-hit' : ''}`,
+            text: `${nm}${inv ? '↓' : '↑'}`,
+          });
+        })),
+        !r.eligible && nr?.missingVolumes?.length
+          ? el('div', { class: 'arch-mini__links' }, nr.missingVolumes.slice(0, 2).map((vid) => el('a', {
+            href: `#/vol/${vid}`,
+            class: 'arch-miss-link',
+            text: `补测 ${DATA.volumes?.[vid]?.title || vid} →`,
+          })))
+          : null,
+      ]);
+      grid.appendChild(card);
+    });
   };
 
-  const runTurn = async ({ userLabel, userDisplay, userPrompt, isNew }) => {
-    persist();
-    const ep = validateEndpoint();
-    if (!ep) return;
-    if (isNew) {
-      sessionId = `byok_${Date.now()}`;
-      turns = [];
-      apiMessages = [{ role: 'system', content: SYSTEM_PROMPT_TEXT }];
-    }
-    turns.push({ role: 'user', label: userLabel, content: userDisplay });
-    const assistantTurn = { role: 'assistant', label: '', content: '' };
-    turns.push(assistantTurn);
-    apiMessages.push({ role: 'user', content: userPrompt });
-    renderThread();
-
-    const assistantBody = threadBox.lastElementChild?.querySelector('.byok-md');
-    controller = new AbortController();
-    runBtn.disabled = true;
-    followBtn.disabled = true;
-    stopBtn.disabled = false;
-    copyReplyBtn.disabled = true;
-    downloadReplyBtn.disabled = true;
-    statusLine.textContent = `正在直连 ${ep.mod}，流式解析中…`;
-
-    try {
-      const full = await streamOpenAICompatible({
-        baseUrl: ep.base,
-        apiKey: ep.key,
-        model: ep.mod,
-        signal: controller.signal,
-        messages: apiMessages,
-        onToken: (_, acc) => {
-          assistantTurn.content = acc;
-          if (assistantBody) renderSafeMarkdown(assistantBody, acc);
-        },
-      });
-      assistantTurn.content = full;
-      if (assistantBody) renderSafeMarkdown(assistantBody, full);
-      apiMessages.push({ role: 'assistant', content: full });
-      histories = saveByokHistory({
-        id: sessionId,
-        title: `${activeTemplate.label}`,
-        model: ep.mod,
-        updatedAt: Date.now(),
-        turns,
-      });
-      renderHistory();
-      statusLine.textContent = `已完成（本轮 ${full.length} 字 · 共 ${Math.ceil(turns.length / 2)} 轮）· 仅保存在本机`;
-      copyReplyBtn.disabled = !full;
-      downloadReplyBtn.disabled = !full;
-    } catch (err) {
-      if (err?.name === 'AbortError') {
-        if (assistantTurn.content) apiMessages.push({ role: 'assistant', content: assistantTurn.content });
-        statusLine.textContent = `已手动停止（已生成 ${assistantTurn.content.length} 字）`;
-        copyReplyBtn.disabled = !assistantTurn.content;
-        downloadReplyBtn.disabled = !assistantTurn.content;
-      } else {
-        apiMessages.pop();
-        turns.pop();
-        turns.pop();
-        renderThread();
-        const msg = err?.message || String(err);
-        statusLine.textContent = `请求失败：${msg}（注意部分服务商限制浏览器直连跨域 CORS，可改用本地 Ollama 或一键复制上方密文粘贴到网页对话）`;
-      }
-    } finally {
-      controller = null;
-      runBtn.disabled = false;
-      followBtn.disabled = false;
-      stopBtn.disabled = true;
-    }
-  };
-
-  const runBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--gold',
-    text: '开始流式深谈',
-    onclick: () => {
-      const prompt = buildStructuredPrompt(report, {
-        nickname,
-        answersByVolume,
-        telemetry,
-        volumes,
-        mask,
-        topValues,
-        focusQuestion: focusInput.value,
-      });
-      runTurn({
-        userLabel: activeTemplate.label,
-        userDisplay: focusInput.value.trim() || activeTemplate.prompt,
-        userPrompt: prompt,
-        isNew: true,
-      });
-    },
+  filters.forEach((f) => {
+    const b = el('button', {
+      type: 'button',
+      class: `cmp-pill${filter === f.id ? ' is-on' : ''}`,
+      text: f.label,
+      onclick: () => {
+        filter = f.id;
+        filterRow.querySelectorAll('button').forEach((n, i) => n.classList.toggle('is-on', filters[i].id === filter));
+        paintGrid();
+      },
+    });
+    filterRow.appendChild(b);
   });
 
-  const followBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--solid',
-    text: '继续追问',
-    onclick: () => {
-      const q = followInput.value.trim();
-      if (!q) { toast('先写下你想追问的问题'); return; }
-      followInput.value = '';
-      runTurn({ userLabel: '', userDisplay: q, userPrompt: q, isNew: false });
-    },
+  container.appendChild(filterRow);
+  container.appendChild(grid);
+  paintGrid();
+}
+
+/* ------------------------------------------------------------
+   HA-1 · 127 维全息个人显微镜 + 原题证据溯源
+   ------------------------------------------------------------ */
+
+function soloVolNum(v) {
+  const m = /\d+/.exec(String(v || ''));
+  return m ? Number(m[0]) : 99;
+}
+
+function buildEvidenceDots(evVal, cntVal, isImportedOnly) {
+  if (isImportedOnly || !Number.isFinite(evVal)) {
+    return el('span', { class: 'ev-import-badge', text: '分享码导入' });
+  }
+  const filled = evVal >= 0.72 ? 3 : evVal >= 0.45 ? 2 : evVal > 0 ? 1 : 0;
+  const wrap = el('span', {
+    class: 'ev-dots',
+    title: `命中 ${Number.isFinite(cntVal) ? cntVal : 0} 题 · 证据强度 ${evVal.toFixed(2)}`,
+    'aria-label': `证据强度 ${evVal.toFixed(2)}`,
   });
+  for (let i = 0; i < 3; i += 1) {
+    wrap.appendChild(el('i', { class: i < filled ? 'is-on' : '' }));
+  }
+  return wrap;
+}
 
-  const resetConvBtn = el('button', {
-    type: 'button',
-    class: 'btn btn--sm btn--ghost',
-    text: '开启新对话',
-    onclick: () => {
-      turns = [];
-      apiMessages = [];
-      renderThread();
-      copyReplyBtn.disabled = true;
-      downloadReplyBtn.disabled = true;
-      statusLine.textContent = '已开启新对话，可重选主题模板发起深谈。';
-    },
+function buildSoloMicroscope({ state, report, DATA }) {
+  const scores = report.scores || {};
+  const zScores = report.zScores || {};
+  const evidence = report.evidence || state.evidence || {};
+  const counts = report.counts || state.counts || {};
+  const hasLocalAnswers = Object.entries(state.answersByVolume || {}).some(([v, bucket]) => (
+    v !== '__express' && !v.startsWith('__express_')
+      && bucket && Object.values(bucket).some((r) => r && !r.draft && r.value !== undefined && r.value !== null)
+  ));
+
+  const valid = (DATA.dimOrder || [])
+    .filter((d) => Number.isFinite(scores[d]))
+    .map((d) => ({
+      dim: d,
+      name: DATA.dimMap?.[d]?.name || d,
+      category: DATA.dimMap?.[d]?.category || '',
+      vol: DATA.dimMap?.[d]?.volume || '',
+      score: scores[d],
+      z: Number.isFinite(zScores[d]) ? zScores[d] : 0,
+      ev: Number.isFinite(evidence[d]) ? evidence[d] : null,
+      cnt: Number.isFinite(counts[d]) ? counts[d] : null,
+    }));
+
+  const box = el('div', { class: 'solo-micro' });
+  if (!valid.length) {
+    box.appendChild(el('p', { class: 'sandbox__hint', text: '暂无已测维度可探索。' }));
+    return box;
+  }
+
+  let mode = 'absZ';
+  let volFilter = 'all';
+  let keyword = '';
+  let showNormBand = true;
+  let normMeta = null;
+  let normMap = {};
+
+  const modes = [
+    { id: 'absZ', label: '全部按 |Z| 尖峰' },
+    { id: 'highZ', label: '显著凸起 (Z≥+1.2)' },
+    { id: 'lowZ', label: '显著凹陷 (Z≤-1.2)' },
+    { id: 'lowEv', label: '低证据待补测 (evidence<0.55)' },
+    { id: 'group', label: '按 16 卷分组' },
+  ];
+
+  const bar = el('div', { class: 'solo-micro__bar' });
+  const pills = el('div', { class: 'solo-micro__pills' });
+  modes.forEach((m) => {
+    pills.appendChild(el('button', {
+      type: 'button',
+      class: `cmp-pill${m.id === mode ? ' is-on' : ''}`,
+      text: m.label,
+      onclick: () => {
+        mode = m.id;
+        pills.querySelectorAll('button').forEach((n, i) => n.classList.toggle('is-on', modes[i].id === mode));
+        paint();
+      },
+    }));
   });
+  bar.appendChild(pills);
 
-  followBox.appendChild(followInput);
-  followBox.appendChild(el('div', { class: 'byok-actions' }, [followBtn, resetConvBtn]));
+  const volCounts = new Map();
+  valid.forEach((r) => { if (r.vol) volCounts.set(r.vol, (volCounts.get(r.vol) || 0) + 1); });
+  const select = el('select', { class: 'cmp-micro__select', 'aria-label': '按卷筛选维度' });
+  select.appendChild(el('option', { value: 'all', text: `全部卷宗 · ${valid.length} 维` }));
+  Array.from(volCounts.keys()).sort((a, b) => soloVolNum(a) - soloVolNum(b)).forEach((v) => {
+    const n = soloVolNum(v);
+    select.appendChild(el('option', { value: v, text: `${n < 99 ? `Vol.${n}` : v} · ${volCounts.get(v)} 维` }));
+  });
+  select.addEventListener('change', () => { volFilter = select.value; paint(); });
 
-  panel.appendChild(el('div', { class: 'byok-actions' }, [
-    runBtn, testBtn, stopBtn, copyReplyBtn, downloadReplyBtn,
+  const search = el('input', {
+    class: 'cmp-micro__search solo-micro__search',
+    type: 'search',
+    placeholder: '搜索维度中文名 / 分类（如 傲慢、共情）',
+    'aria-label': '搜索维度',
+  });
+  search.addEventListener('input', () => { keyword = search.value.trim().toLowerCase(); paint(); });
+
+  bar.appendChild(el('div', { class: 'solo-micro__controls' }, [select, search]));
+  box.appendChild(bar);
+
+  // HA-10 · 合成参考常模徽章条与图例开关（默认开启，透明标注非真实流行病学常模）
+  const normLegendBar = el('div', { class: 'norm-legend', id: 'solo-norm-legend' });
+  const normBadge = el('span', { class: 'norm-badge', dataset: { normSource: 'synthetic-mc' }, text: '合成参考常模 (N=10,000)' });
+  const normToggleIn = el('input', { type: 'checkbox', checked: true });
+  normToggleIn.addEventListener('change', () => {
+    showNormBand = normToggleIn.checked;
+    box.classList.toggle('is-norm-hidden', !showNormBand);
+  });
+  const normDisc = el('span', {
+    class: 'norm-legend__disc',
+    text: '仿真量表分布参考（非真实人口流行病学常模）',
+  });
+  normLegendBar.appendChild(el('div', { class: 'norm-legend__left' }, [
+    normBadge,
+    el('span', { class: 'norm-legend__key', text: '浅带 P10–P90 · 实带 P25–P75 · 竖线 P50' }),
   ]));
-  panel.appendChild(historyBox);
-  panel.appendChild(statusLine);
-  panel.appendChild(threadBox);
-  panel.appendChild(followBox);
-  renderHistory();
+  normLegendBar.appendChild(el('label', { class: 'norm-legend__toggle' }, [
+    normToggleIn,
+    el('span', { text: '显示参考带' }),
+  ]));
+  normLegendBar.appendChild(normDisc);
+  box.appendChild(normLegendBar);
 
-  return panel;
+  const list = el('div', { class: 'solo-micro__list' });
+  const counter = el('div', { class: 'cmp-micro__count' });
+  box.appendChild(list);
+  box.appendChild(counter);
+
+  function buildDrawerContent(item) {
+    const content = el('div', { class: 'solo-micro__drawer-inner' });
+    const m = mirrorFor(item.dim, item.score, DATA.mirrors || {});
+    if (m) {
+      content.appendChild(el('div', { class: 'solo-micro__mirror' }, [
+        el('div', { class: 'solo-micro__face is-gift' }, [
+          el('span', { class: 'solo-micro__face-tag', text: `优势面 · ${m.tier?.name || ''}` }),
+          el('b', { text: m.gift_title }),
+          el('p', { text: m.gift_desc }),
+        ]),
+        el('div', { class: 'solo-micro__face is-shadow' }, [
+          el('span', { class: 'solo-micro__face-tag', text: '阴影面 · 失控显影' }),
+          el('b', { text: m.shadow_title }),
+          el('p', { text: m.shadow_desc }),
+        ]),
+        el('div', { class: 'solo-micro__alchemy' }, [
+          el('div', {}, [el('b', { text: '炼金处方：' }), el('span', { text: m.alchemy_tip })]),
+          makeExperimentBtn({
+            source: `维度·${item.name}`,
+            title: `${item.name} · ${m.shadow_title}`,
+            tip: m.alchemy_tip,
+          }),
+        ]),
+      ]));
+    }
+
+    const traceBox = el('div', { class: 'trace-box' });
+    traceBox.appendChild(el('div', { class: 'trace-box__head', text: '原题证据溯源（Top 5 贡献题）' }));
+    if (!hasLocalAnswers || item.ev === null) {
+      traceBox.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: '当前为 HA4 分享码视图，不含单题作答原文；本机完成对应卷宗后自动开启逐题溯源。',
+      }));
+    } else {
+      const traces = traceDimensionEvidence(state, DATA, item.dim, { limit: 5 });
+      if (!traces.length) {
+        traceBox.appendChild(el('p', {
+          class: 'sandbox__hint',
+          text: '本机作答记录里暂无直接指向该维度的非草稿题目。',
+        }));
+      } else {
+        const ul = el('div', { class: 'trace-list' });
+        traces.forEach((tr) => {
+          const dirLabel = tr.direction === 'up' ? '推高 ↑' : tr.direction === 'down' ? '拉低 ↓' : '中性 ·';
+          ul.appendChild(el('div', { class: `trace-item is-${tr.direction}` }, [
+            el('div', { class: 'trace-item__top' }, [
+              el('span', { class: 'trace-item__vol', text: `${tr.volTitle}${tr.isHomeVol ? ' · 主测' : ' · 副测'}` }),
+              el('span', { class: `trace-item__dir is-${tr.direction}`, text: dirLabel }),
+              el('span', { class: 'trace-item__pct', text: `权重占比 ${tr.sharePct}%` }),
+              tr.ms > 0 ? el('span', { class: 'trace-item__ms', text: `${(tr.ms / 1000).toFixed(1)}s${tr.changes ? ` · 改选${tr.changes}` : ''}` }) : null,
+            ]),
+            el('p', { class: 'trace-item__q', text: tr.prompt }),
+            el('div', { class: 'trace-item__a', text: `你的选择：${tr.choiceText}` }),
+          ]));
+        });
+        traceBox.appendChild(ul);
+      }
+    }
+    content.appendChild(traceBox);
+
+    const band = normMap[item.dim];
+    const rank = band ? estimatePercentileRank(item.score, band) : null;
+    if (band && rank) {
+      content.appendChild(el('div', { class: 'norm-card' }, [
+        el('div', { class: 'norm-card__head' }, [
+          el('span', {
+            class: 'norm-badge',
+            dataset: { normSource: normMeta?.source || 'synthetic-mc' },
+            text: normMeta?.badge || '合成参考常模 (N=10,000)',
+          }),
+          el('span', { class: 'norm-card__band', text: rank.bandLabel }),
+        ]),
+        el('p', {
+          class: 'norm-card__text',
+          text: `当前得分 ${Math.round(item.score)} · 约位于常模 P${rank.pct}（高于约 ${rank.pct}% 合成样本）｜P10=${band.p10} · P25=${band.p25} · P50=${band.p50} · P75=${band.p75} · P90=${band.p90}`,
+        }),
+        el('p', {
+          class: 'norm-card__disc',
+          text: normMeta?.disclaimer || '基于 10,000 份合成人格样本的蒙特卡洛仿真分位参考，非真实人口流行病学常模。',
+        }),
+      ]));
+    }
+    return content;
+  }
+
+  function paint() {
+    list.innerHTML = '';
+    let picked = valid.filter((r) => {
+      if (volFilter !== 'all' && r.vol !== volFilter) return false;
+      if (keyword) {
+        const hay = `${r.name} ${r.category} ${r.dim}`.toLowerCase();
+        if (!hay.includes(keyword)) return false;
+      }
+      if (mode === 'highZ') return r.z >= 1.2;
+      if (mode === 'lowZ') return r.z <= -1.2;
+      if (mode === 'lowEv') return r.ev !== null && r.ev < 0.55;
+      return true;
+    });
+
+    if (mode === 'group') {
+      picked.sort((a, b) => (soloVolNum(a.vol) - soloVolNum(b.vol)) || (Math.abs(b.z) - Math.abs(a.z)));
+    } else if (mode === 'lowEv') {
+      picked.sort((a, b) => (a.ev ?? 1) - (b.ev ?? 1));
+    } else if (mode === 'lowZ') {
+      picked.sort((a, b) => a.z - b.z);
+    } else {
+      picked.sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
+    }
+
+    if (!picked.length) {
+      list.appendChild(el('div', { class: 'cmp-micro__empty', text: '当前筛选下没有匹配维度，试试清空搜索或切换筛选胶囊。' }));
+      counter.textContent = `显示 0 / ${valid.length} 个已测维度`;
+      return;
+    }
+
+    let lastVol = null;
+    picked.forEach((item) => {
+      if (mode === 'group' && item.vol !== lastVol) {
+        lastVol = item.vol;
+        const n = soloVolNum(item.vol);
+        list.appendChild(el('div', { class: 'cmp-mgroup' }, [
+          el('span', { class: 'cmp-mgroup__no', text: n < 99 ? `Vol.${String(n).padStart(2, '0')}` : '其他' }),
+          el('span', { class: 'cmp-mgroup__name', text: DATA.volumes?.[item.vol]?.title || '' }),
+        ]));
+      }
+
+      const zCls = item.z >= 1.2 ? 'is-pos' : item.z <= -1.2 ? 'is-neg' : 'is-flat';
+      const volShort = soloVolNum(item.vol) < 99 ? `Vol.${soloVolNum(item.vol)}` : '';
+      const drawerWrap = el('div', { class: 'solo-micro__drawer', style: { display: 'none' } });
+      let built = false;
+
+      const row = el('div', {
+        class: 'solo-micro__row',
+        role: 'button',
+        tabindex: '0',
+        'aria-expanded': 'false',
+      }, [
+        el('div', { class: 'solo-micro__lead' }, [
+          el('span', { class: 'solo-micro__name', text: item.name }),
+          volShort ? el('span', { class: 'solo-micro__vol', text: volShort }) : null,
+        ]),
+        el('div', { class: 'solo-micro__ruler', 'aria-hidden': 'true' }, [
+          el('span', { class: 'solo-micro__line' }),
+          normMap[item.dim]
+            ? el('span', {
+              class: 'solo-micro__norm-outer',
+              style: {
+                left: `${normMap[item.dim].p10}%`,
+                width: `${Math.max(0, normMap[item.dim].p90 - normMap[item.dim].p10)}%`,
+              },
+            })
+            : null,
+          normMap[item.dim]
+            ? el('span', {
+              class: 'solo-micro__norm-iqr',
+              style: {
+                left: `${normMap[item.dim].p25}%`,
+                width: `${Math.max(0, normMap[item.dim].p75 - normMap[item.dim].p25)}%`,
+              },
+            })
+            : null,
+          normMap[item.dim]
+            ? el('span', {
+              class: 'solo-micro__norm-p50',
+              style: { left: `${normMap[item.dim].p50}%` },
+            })
+            : null,
+          el('span', { class: 'solo-micro__mid' }),
+          el('span', {
+            class: `solo-micro__dot ${zCls}`,
+            style: { left: `${clamp(item.score, 0, 100)}%` },
+          }),
+        ]),
+        el('div', { class: 'solo-micro__tail' }, [
+          el('b', { class: 'solo-micro__score', text: String(Math.round(item.score)) }),
+          el('span', { class: `solo-micro__z ${zCls}`, text: `Z ${item.z > 0 ? '+' : ''}${item.z.toFixed(1)}` }),
+          buildEvidenceDots(item.ev, item.cnt, !hasLocalAnswers || item.ev === null),
+        ]),
+      ]);
+
+      const toggle = () => {
+        const open = drawerWrap.style.display === 'none';
+        if (open && !built) {
+          drawerWrap.appendChild(buildDrawerContent(item));
+          built = true;
+        }
+        drawerWrap.style.display = open ? 'block' : 'none';
+        row.classList.toggle('is-open', open);
+        row.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+      });
+
+      list.appendChild(row);
+      list.appendChild(drawerWrap);
+    });
+
+    counter.textContent = `显示 ${picked.length} / ${valid.length} 个已测维度 · 点击任意维度展开四面镜与原题溯源`;
+  }
+
+  paint();
+
+  // 异步读取常模分位（LocalOnlyAdapter 默认零网络返回 10,000 人合成参考带）
+  Promise.resolve(getAdapter().fetchNormPercentiles(DATA.dimOrder)).then((res) => {
+    if (!box.isConnected || !res?.percentiles) return;
+    normMeta = res;
+    normMap = res.percentiles;
+    normBadge.textContent = res.badge || '合成参考常模 (N=10,000)';
+    normBadge.dataset.normSource = res.source || 'synthetic-mc';
+    if (res.disclaimer) normDisc.textContent = res.disclaimer;
+    paint();
+  }).catch(() => {});
+  return box;
+}
+
+/* ------------------------------------------------------------
+   HA-3 · 30 天炼金微实验本（嵌入 #r-manual）
+   ------------------------------------------------------------ */
+
+function buildExperimentTracker() {
+  const wrap = el('div', { class: 'exp-tracker', id: 'alchemy-experiments' });
+  const head = el('div', { class: 'exp-tracker__head' }, [
+    el('h3', { text: '正在进行的炼金微实验（建议聚焦 3–5 项）' }),
+    el('span', { class: 'sandbox__hint', text: '在双面镜、跨卷规则、议会或 127 维显微镜点击「+ 收入实验本」即可加入' }),
+  ]);
+  const list = el('div', { class: 'exp-tracker__list' });
+  wrap.appendChild(head);
+  wrap.appendChild(list);
+
+  const statuses = [
+    { id: 'active', label: '进行中' },
+    { id: 'kept', label: '有效 ✓' },
+    { id: 'revised', label: '踩坑重写' },
+  ];
+
+  const paint = () => {
+    list.innerHTML = '';
+    const items = loadExperiments();
+    if (!items.length) {
+      list.appendChild(el('p', {
+        class: 'sandbox__hint',
+        text: '还没有收藏任何微实验。遇到真正戳中你的处方时，点一下「+ 收入实验本」留作未来 30 天行动清单。',
+      }));
+      return;
+    }
+    items.forEach((ex) => {
+      const noteInput = el('input', {
+        type: 'text',
+        class: 'field exp-item__note',
+        maxlength: '140',
+        value: ex.note || '',
+        placeholder: '记一句本地观察笔记（≤140 字，失焦自动保存）',
+      });
+      noteInput.addEventListener('change', () => {
+        upsertExperiment({ id: ex.id, title: ex.title, tip: ex.tip, note: noteInput.value });
+        toast('实验观察笔记已保存');
+      });
+
+      const statusRow = el('div', { class: 'exp-item__statuses' });
+      statuses.forEach((st) => {
+        statusRow.appendChild(el('button', {
+          type: 'button',
+          class: `johari-rel-pill${ex.status === st.id ? ' is-on' : ''}`,
+          text: st.label,
+          onclick: () => {
+            upsertExperiment({ id: ex.id, title: ex.title, tip: ex.tip, status: st.id });
+            paint();
+          },
+        }));
+      });
+
+      list.appendChild(el('div', { class: `exp-item is-${ex.status || 'active'}` }, [
+        el('div', { class: 'exp-item__top' }, [
+          el('span', { class: 'exp-item__src', text: ex.source || '报告' }),
+          el('b', { text: ex.title }),
+          el('button', {
+            type: 'button',
+            class: 'exp-item__del',
+            'aria-label': `删除实验 ${ex.title}`,
+            text: '删除',
+            onclick: () => {
+              removeExperiment(ex.id);
+              toast('已移除实验');
+              paint();
+            },
+          }),
+        ]),
+        el('p', { class: 'exp-item__tip', text: ex.tip }),
+        statusRow,
+        noteInput,
+      ]));
+    });
+  };
+
+  paint();
+  const onSync = () => paint();
+  window.addEventListener('ha:experiments-updated', onSync);
+  window.addEventListener('hashchange', () => window.removeEventListener('ha:experiments-updated', onSync), { once: true });
+  return wrap;
+}
+
+/* ------------------------------------------------------------
+   HA-9 · 「馆员手记」纯本地私人反思便签（绝不编入 HA4- 分享码）
+   ------------------------------------------------------------ */
+
+function makeNoteBox({ state, noteKey, label = '记一句手记', placeholder = '写下你的私人联想（仅存本机，≤300 字）' }) {
+  if (!state) return el('span');
+  if (!state.notes || typeof state.notes !== 'object') state.notes = {};
+  const existing = typeof state.notes[noteKey] === 'string' ? state.notes[noteKey] : '';
+  const hasText = existing.trim().length > 0;
+
+  const wrap = el('div', { class: `note-box${hasText ? ' has-note' : ''}`, dataset: { noteKey } });
+  const toggleBtn = el('button', {
+    type: 'button',
+    class: 'btn btn--xs btn--ghost note-box__toggle',
+    'aria-expanded': hasText ? 'true' : 'false',
+    text: hasText ? `手记 · 已记` : label,
+  });
+  const body = el('div', { class: 'note-box__body', style: { display: hasText ? 'block' : 'none' } });
+  const ta = el('textarea', {
+    class: 'field note-box__input',
+    rows: '2',
+    maxlength: '300',
+    placeholder,
+    'aria-label': label,
+  });
+  ta.value = existing;
+  const caption = el('div', {
+    class: 'note-box__cap',
+    text: '手记仅存本机，绝不编入 HA4- 分享码；导出 Markdown 复盘笔记时自动收录。',
+  });
+
+  const persistNote = () => {
+    const clean = ta.value.trim().slice(0, 300);
+    if (clean) {
+      state.notes[noteKey] = clean;
+      wrap.classList.add('has-note');
+      toggleBtn.textContent = '手记 · 已记';
+    } else {
+      delete state.notes[noteKey];
+      wrap.classList.remove('has-note');
+      toggleBtn.textContent = label;
+    }
+    save(state, { immediate: true });
+  };
+  ta.addEventListener('blur', persistNote);
+  ta.addEventListener('change', persistNote);
+
+  toggleBtn.addEventListener('click', () => {
+    const open = body.style.display === 'none';
+    body.style.display = open ? 'block' : 'none';
+    toggleBtn.setAttribute('aria-expanded', String(open));
+    if (open) ta.focus();
+  });
+
+  body.appendChild(ta);
+  body.appendChild(caption);
+  wrap.appendChild(toggleBtn);
+  wrap.appendChild(body);
+  return wrap;
 }
 
 /* ------------------------------------------------------------
@@ -2274,7 +2824,7 @@ function disclaimer() {
    ------------------------------------------------------------ */
 
 function renderVolumeReport(root, ctx, volId) {
-  const { App, DATA, VOL_IDS, effectiveState, effective } = ctx;
+  const { App, DATA, VOL_IDS, recompute, effectiveState, effective } = ctx;
   const state = effectiveState || App.state;
   const vol = DATA.volumes[volId];
   const P = themeColors();
@@ -2816,13 +3366,43 @@ function renderVolumeReport(root, ctx, volId) {
     body.appendChild(list);
   }
 
+  if (volId === 'vol12') {
+    const ennSum = enneagramSummary(scoreMap);
+    const body = chartCard(
+      '九型人格 · 九芒星环图',
+      ennSum.main ? `主型 ${ennSum.wingCode} · ${ennSum.main.short}` : 'Vol.12 · 九型 + 三副型',
+    );
+    body.appendChild(enneagramSvg(scoreMap, {
+      ...chartOpt,
+      color: P.vol12 || P.gold,
+      gold: P.gold,
+      growthColor: P.vol2,
+      stressColor: P.vol1,
+      mirrors: DATA.mirrors,
+    }));
+  }
+
+  if (volId === 'vol15') {
+    const cfSum = conflictSummary(scoreMap);
+    const body = chartCard(
+      'TKI × PAC · 冲突剧场图',
+      cfSum.tkiPrimary ? `主导 ${cfSum.tkiPrimary.name}` : 'Vol.15 · TKI + PAC',
+    );
+    body.appendChild(conflictSvg(scoreMap, {
+      ...chartOpt,
+      color: P.vol15 || P.gold,
+      gold: P.gold,
+      calmColor: P.vol2,
+    }));
+  }
+
   if (volId === 'vol11' || volId === 'vol12' || volId === 'vol13' || volId === 'vol14' || volId === 'vol15') {
     const meta = {
       vol11: ['哲人底色 · 十四维倾向', '哲学底色 / 道德基础'],
-      vol12: ['底层执念 · 恐惧轴强度', '九型 + 三副型'],
+      vol12: ['底层执念 · 十二维光谱对照', '九型 + 三副型精确分'],
       vol13: ['童年剧本 · 图式烈度', '十大图式'],
       vol14: ['财富潜意识 · 脚本与时间观', '四大脚本 / 五种时间观'],
-      vol15: ['冲突剧场 · 五种模式与三态', 'TKI + PAC'],
+      vol15: ['冲突剧场 · 八维光谱对照', 'TKI + PAC 精确分'],
     }[volId];
     const body = chartCard(meta[0], meta[1]);
     const list = el('div', { class: 'spec-list' });
@@ -2933,6 +3513,12 @@ function renderVolumeReport(root, ctx, volId) {
   /* ---------- 作答明细 ---------- */
   const qsec = el('section', { class: 'rsec' });
   qsec.appendChild(sec('03', '你的作答留痕', '可在下一轮重测时对照'));
+  qsec.appendChild(makeNoteBox({
+    state: App.state,
+    noteKey: `vol:${volId}`,
+    label: '馆员手记 · 本卷反思',
+    placeholder: '记下做完这一卷此刻浮出的念头（仅存本机，绝不编入 HA4- 分享码）',
+  }));
   const qbox = el('div', { style: { border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)', overflow: 'hidden' } });
   vol.questions.forEach((q, i) => {
     const a = ans[q.id];
@@ -3015,7 +3601,7 @@ function renderVolumeReport(root, ctx, volId) {
           confirmText: hasSnap ? '封存并重测' : '清空并重测',
           danger: !hasSnap,
           onConfirm: () => {
-            retakeVolume(state, volId, vol.dimensions || []);
+            retakeVolume(App.state, volId, vol.dimensions || []);
             recompute({ silent: true });
             toast('已清空本卷作答');
             go(`#/quiz/${volId}`);
@@ -3033,20 +3619,21 @@ function renderVolumeReport(root, ctx, volId) {
         btn.disabled = true;
         btn.textContent = '绘制中…';
         try {
-          const single = {
-            archetype: { best: { name: vol.title, latin: vol.subtitle, keywords: giftList.map((g) => g.gift_title), verdict: `本卷聚焦：${vol.subtitle}。这是你的人性档案中的第 ${vol.index} 卷。` } },
-            scores: Object.fromEntries(dims.map((d) => [d.id, d.score])),
+          const chartSvg = wrap.querySelector('.chart-card svg');
+          const volRows = dims.map((d) => ({
+            id: d.id,
+            name: DATA.dimMap[d.id]?.name || d.id,
+            score: round(d.score, 0),
+          }));
+          const name = await downloadVolumePoster(vol, {
+            typo,
             gifts: giftList,
             shadows: shadowList,
-            cross: [],
-            values: [],
-            dual: null,
-            manual: null,
-            mask: { value: state.maskIndex },
-            completed: state.completedVolumes,
-          };
-          const name = await downloadPoster(single, {
-            long: false, theme: App.theme, nickname: state.nickname,
+            scores: scoreMap,
+            dimRows: volRows,
+            svgEl: chartSvg,
+            theme: App.theme,
+            nickname: state.nickname,
           });
           toast(`已保存 ${name}`);
         } catch (err) {
@@ -3058,10 +3645,39 @@ function renderVolumeReport(root, ctx, volId) {
       },
     }),
     el('button', {
+      class: 'btn btn--ghost',
+      type: 'button',
+      text: '预览 / 脱敏',
+      onclick: () => {
+        const chartSvg = wrap.querySelector('.chart-card svg');
+        const volRows = dims.map((d) => ({
+          id: d.id,
+          name: DATA.dimMap[d.id]?.name || d.id,
+          score: round(d.score, 0),
+        }));
+        openPosterPreviewDialog({
+          title: `预览本卷战报 · ${vol.title}`,
+          defaultTheme: App.theme,
+          filenamePrefix: `human-atlas-${vol.volume_id}`,
+          renderCanvas: ({ theme, privacy }) => drawVolumePoster(vol, {
+            typo,
+            gifts: giftList,
+            shadows: shadowList,
+            scores: scoreMap,
+            dimRows: volRows,
+            svgEl: chartSvg,
+            theme,
+            nickname: state.nickname,
+            privacy,
+          }),
+        });
+      },
+    }),
+    el('button', {
       class: 'btn btn--gold',
       type: 'button',
       text: '生成存档码',
-      onclick: () => openSoulDialog(encodeSoulCode(state, DATA.dimOrder), state),
+      onclick: () => openSoulDialog(encodeSoulCode(effState, DATA.dimOrder), effState),
     }),
   ]));
 

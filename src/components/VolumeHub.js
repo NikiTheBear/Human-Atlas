@@ -7,11 +7,14 @@
    ============================================================ */
 
 import { el, go, clamp, round, toast } from '../core/utils.js';
-import { save, hasProgress, answeredCount, importJSON, mergeImportedState, reset, loadActiveScenario, saveActiveScenario } from '../core/storage.js';
+import {
+  save, hasProgress, answeredCount, importJSON, importFullBundle, mergeImportedState, reset,
+  loadActiveScenario, saveActiveScenario, listProfiles,
+} from '../core/storage.js';
 import { emblemSvg } from '../viz/emblemsSvg.js';
 import { THEMATIC_PACKS, SCENARIO_PATHS, scenarioProgress } from '../core/express.js';
 import {
-  openNicknameDialog, openImportDialog, openSoulDialog, confirmDialog,
+  openNicknameDialog, openImportDialog, openSoulDialog, confirmDialog, openProfilesDialog,
 } from './Dialogs.js';
 
 /** 五阶渐进解锁 —— 与文档 1.1 对齐 */
@@ -389,8 +392,8 @@ export function renderHub(root, ctx) {
             text: `继续下一卷：Vol.${activeSc.nextVol.index}《${activeSc.nextVol.title}》 →`,
             onclick: () => go(`#/vol/${activeSc.nextVol.volume_id}`),
           }),
-          activeSc.packId
-            ? el('a', { class: 'btn btn--sm btn--ghost', href: `#/express/pack/${activeSc.packId}`, text: '先做 10 题快诊' })
+          (activeSc.warmupPackId || activeSc.packId)
+            ? el('a', { class: 'btn btn--sm btn--ghost', href: `#/express/pack/${activeSc.warmupPackId || activeSc.packId}`, text: '先做 10 题快诊' })
             : null,
         ])
         : el('div', { class: 'scenario-active__cta' }, [
@@ -506,13 +509,22 @@ export function renderHub(root, ctx) {
   tools.appendChild(tool(
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>',
     '导入存档码',
-    '粘贴 HA4- 短码或 JSON 备份，跨设备续测。',
+    '拖入 .json 全量备份包或粘贴 HA4- 短码，跨设备续测。',
     () => openImportDialog({
       importSoulCode: ctx.importSoulCode,
       importJSONText: (text) => {
         const r = importJSON(text);
         if (r.ok) {
           App.state = mergeImportedState(App.state, r.state);
+          save(App.state, { immediate: true });
+          recompute({ silent: true });
+        }
+        return r;
+      },
+      importBundleText: (text, opts) => {
+        const r = importFullBundle(text, App.state, opts);
+        if (r.ok) {
+          App.state = r.state;
           save(App.state, { immediate: true });
           recompute({ silent: true });
         }
@@ -526,6 +538,17 @@ export function renderHub(root, ctx) {
         const dims = Object.values(App.state.computedScores || {}).filter(Number.isFinite).length;
         go(dims > 0 ? '#/report' : '#/');
       },
+    }),
+  ));
+
+  const profileCount = listProfiles().length;
+  tools.appendChild(tool(
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1.5a5 5 0 0 1 10 0V19"/><circle cx="17" cy="9" r="2.2"/><path d="M15.5 19v-1.2a3.8 3.8 0 0 1 4.5-3.7"/></svg>',
+    profileCount > 1 ? `切换本地档案（${profileCount}）` : '切换本地档案',
+    '新建访客槽位现场体验，互不覆盖主档案进度。',
+    () => openProfilesDialog({
+      onSwitch: (id) => ctx.switchActiveProfile?.(id),
+      onChanged: () => ctx.refreshProfilesBadge?.(),
     }),
   ));
 
@@ -579,18 +602,27 @@ export function renderHub(root, ctx) {
         class: 'btn btn--ghost',
         type: 'button',
         text: '重置全部进度',
-        onclick: () => confirmDialog({
-          title: '重置全部进度',
-          sub: '这会清除本机保存的所有作答与报告，且无法恢复。建议先生成一份存档码。',
-          confirmText: '确认重置',
-          danger: true,
-          onConfirm: () => {
-            App.state = reset();
-            recompute({ silent: false });
-            go('#/');
-            toast('已重置全部进度');
-          },
-        }),
+        onclick: () => {
+          const keepMetaCheck = el('input', { type: 'checkbox', checked: true });
+          const body = el('label', { class: 'reset-keep-meta' }, [
+            keepMetaCheck,
+            el('span', { text: '保留时间胶囊时光库与炼金微实验本' }),
+          ]);
+          confirmDialog({
+            title: '重置当前档案进度',
+            sub: '这会清除当前激活档案的作答与报告，不会影响其他本地档案槽。建议先导出备份。',
+            body,
+            confirmText: '确认重置',
+            danger: true,
+            onConfirm: () => {
+              App.state = reset({ keepMeta: keepMetaCheck.checked });
+              recompute({ silent: false });
+              ctx.refreshProfilesBadge?.();
+              go('#/');
+              toast(keepMetaCheck.checked ? '已重置当前进度（已保留时光库与实验本）' : '已重置全部进度');
+            },
+          });
+        },
       }),
     ]);
     root.appendChild(act);

@@ -479,6 +479,7 @@ export function scoreEcology(a, b, availableDims, def, masks = {}) {
     hits,
     parts,
     dimCount: n,
+    dimTotal: def.dims.length,
     confidence,
     unlock: def.unlock,
   };

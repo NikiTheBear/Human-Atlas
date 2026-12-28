@@ -9,6 +9,7 @@ import {
 
 import {
   load, save, reset, loadTheme, saveTheme, encodeSoulCode, decodeSoulCode,
+  listProfiles, switchProfile,
 } from './core/storage.js';
 
 import { resolveEffectiveComputed } from './core/synthesizer.js';
@@ -19,8 +20,10 @@ import { renderQuiz } from './components/QuizRunner.js';
 import { renderReport } from './components/ReportView.js';
 import { renderCompare } from './components/CompareView.js';
 import { renderExpressIntro, renderExpressResult } from './components/ExpressView.js';
-import { renderJohari, renderSquad } from './components/SocialView.js';
-import { renderGuide, guideSeen } from './components/GuideView.js';
+import { renderJohari, renderJohariGuest, renderSquad } from './components/SocialView.js';
+import { renderE2eeRoomJoin } from './components/E2eeRoomPanel.js';
+import { renderGuide, guideSeen, markSeen } from './components/GuideView.js';
+import { openProfilesDialog } from './components/Dialogs.js';
 import { buildExpressVolume, seedFromVolumes } from './core/express.js';
 import { getAdapter, LocalOnlyAdapter, CONSENT_COPY } from './core/cloudAdapter.js';
 
@@ -48,9 +51,60 @@ export const VOL_IDS = Object.keys(VOLUMES).sort((a, b) => VOLUMES[a].index - VO
    全局状态
    ------------------------------------------------------------ */
 
+const FONT_SCALE_KEY = 'human-atlas::fontScale';
+
+function loadFontScale() {
+  try {
+    return localStorage.getItem(FONT_SCALE_KEY) === 'lg' ? 'lg' : 'std';
+  } catch {
+    return 'std';
+  }
+}
+
+function applyFontScale(scale) {
+  const next = scale === 'lg' ? 'lg' : 'std';
+  document.documentElement.setAttribute('data-font-scale', next);
+  try { localStorage.setItem(FONT_SCALE_KEY, next); } catch { /* ignore */ }
+  const btn = qs('#font-toggle');
+  if (btn) {
+    btn.textContent = next === 'lg' ? 'A-' : 'A+';
+    btn.setAttribute('aria-pressed', String(next === 'lg'));
+    btn.setAttribute('aria-label', next === 'lg' ? '切回标准字号' : '切换至舒朗大字号（112%）');
+    btn.title = next === 'lg' ? '当前：舒朗大字（112%）' : '当前：标准字号（100%）';
+  }
+}
+
+function showSwUpdateBar(detail) {
+  if (!detail || typeof detail.apply !== 'function') return;
+  if (document.getElementById('sw-update-bar')) return;
+  const bar = el('div', { class: 'sw-update-bar no-print', id: 'sw-update-bar', role: 'status' }, [
+    el('span', { text: '发现新版本档案引擎' }),
+    el('button', {
+      type: 'button',
+      class: 'btn btn--xs btn--solid',
+      text: '点击立即升级',
+      onclick: () => {
+        const applied = detail.apply();
+        if (!applied) {
+          toast('答题进行中暂不刷新，离开答题页后再点升级');
+        }
+      },
+    }),
+    el('button', {
+      type: 'button',
+      class: 'sw-update-bar__x',
+      'aria-label': '暂不升级',
+      text: '×',
+      onclick: () => bar.remove(),
+    }),
+  ]);
+  document.body.appendChild(bar);
+}
+
 export const App = {
   state: load(),
   theme: loadTheme(),
+  fontScale: loadFontScale(),
   route: '',
 };
 
@@ -117,7 +171,7 @@ export function importSoulCode(text, { merge = true } = {}) {
 
   const incoming = res.state;
   if (!merge) {
-    App.state = { ...App.state, ...incoming, imported: true };
+    App.state = { ...incoming, imported: true };
   } else {
     const s = App.state;
     s.nickname = s.nickname || incoming.nickname;
@@ -146,6 +200,31 @@ const BRAND_MARK = `<svg class="brand__mark" viewBox="0 0 32 32" fill="none" ari
   <path d="M16 7.5v2M16 22.5v2M7.5 16h2M22.5 16h2" stroke="currentColor" stroke-width="0.9"/>
 </svg>`;
 
+function refreshProfileBadge() {
+  const badge = qs('#profile-badge');
+  if (!badge) return;
+  const profiles = listProfiles();
+  if (profiles.length < 2) {
+    badge.style.display = 'none';
+    badge.textContent = '';
+    return;
+  }
+  const active = profiles.find((p) => p.active) || profiles[0];
+  badge.style.display = '';
+  badge.textContent = active.label;
+  badge.title = `当前档案：${active.label}（点击切换）`;
+}
+
+export function switchActiveProfile(id) {
+  const res = switchProfile(id);
+  if (!res.ok) return res;
+  App.state = res.state;
+  recompute({ silent: true });
+  refreshProfileBadge();
+  render(parseHash());
+  return res;
+}
+
 function mountShell() {
   const app = qs('#app');
   app.innerHTML = '';
@@ -165,6 +244,7 @@ function mountShell() {
     class: 'brand',
     href: '#/',
     'aria-label': '返回卷宗大厅',
+    onclick: () => markSeen(),
   });
   brand.innerHTML = `${BRAND_MARK}
     <span class="brand__name">人性全息图谱</span>
@@ -185,8 +265,33 @@ function mountShell() {
       class: 'nav-btn nav-btn--text',
       href: it.href,
       dataset: { nav: it.key },
+      onclick: it.key === 'hub' ? () => markSeen() : null,
     }, [el('span', { class: 'nav-btn__label', text: it.label })]));
   });
+
+  const profileBadge = el('button', {
+    class: 'profile-badge',
+    id: 'profile-badge',
+    type: 'button',
+    style: { display: 'none' },
+    onclick: () => openProfilesDialog({
+      onSwitch: (id) => switchActiveProfile(id),
+      onChanged: refreshProfileBadge,
+    }),
+  });
+  nav.appendChild(profileBadge);
+
+  const fontBtn = el('button', {
+    class: 'font-toggle',
+    id: 'font-toggle',
+    type: 'button',
+    onclick: () => {
+      const next = document.documentElement.getAttribute('data-font-scale') === 'lg' ? 'std' : 'lg';
+      App.fontScale = next;
+      applyFontScale(next);
+    },
+  });
+  nav.appendChild(fontBtn);
 
   const themeBtn = el('button', {
     class: 'theme-toggle',
@@ -204,6 +309,9 @@ function mountShell() {
   app.appendChild(main);
 
   applyTheme(App.theme);
+  applyFontScale(App.fontScale);
+  refreshProfileBadge();
+  window.addEventListener('ha:sw-update', (e) => showSwUpdateBar(e.detail));
 
   // 键盘快捷键：T 切换主题
   window.addEventListener('keydown', (e) => {
@@ -245,11 +353,11 @@ function render(route) {
   }
 
   if (head === '' || head === 'hub') {
-    /* 首屏分流：新访客第一次进根路由先看导览。
-       老用户（已有任何作答进度）与 guideSeen 已标记的访客直接进大厅。 */
-    const hasProgress = (App.state.completedVolumes || []).length > 0
-      || Object.keys(App.state.inProgress || {}).length > 0
-      || Object.keys(App.state.answersByVolume || {}).length > 0;
+    /* 新访客进根路由先看导览；有进度或已看过直接进大厅。 */
+    const s = App.state;
+    const has = (o) => Object.keys(o || {}).length > 0;
+    const hasProgress = s.completedVolumes?.length > 0 || has(s.inProgress) || has(s.answersByVolume)
+      || Object.values(s.computedScores || {}).some(Number.isFinite);
 
     if (!hasProgress && !guideSeen()) {
       setActiveNav('guide');
@@ -259,7 +367,7 @@ function render(route) {
     }
 
     setActiveNav('hub');
-    renderHub(root, { App, DATA, VOL_IDS, recompute, soulCode, importSoulCode, go });
+    renderHub(root, { App, DATA, VOL_IDS, recompute, soulCode, importSoulCode, switchActiveProfile, refreshProfileBadge, go });
     return;
   }
 
@@ -365,6 +473,19 @@ function render(route) {
     setActiveNav('compare');
     root.className = 'page';
     const query = route.query || {};
+    const fragmentKey = route.fragmentKey || '';
+    if (head === 'join' && (query.room || query.id || query.blob) && fragmentKey) {
+      renderE2eeRoomJoin(root, {
+        App,
+        DATA,
+        query,
+        fragmentKey,
+        go,
+        renderCompareFn: renderCompare,
+        renderJohariGuestFn: renderJohariGuest,
+      });
+      return;
+    }
     let decodedPart = '';
     if (parts[1] && /^HA[34]-/i.test(parts[1])) {
       try { decodedPart = decodeURIComponent(parts[1]); } catch { decodedPart = parts[1]; }
@@ -408,8 +529,8 @@ export function boot() {
 
   // 导出钩子，供控制台/测试使用
   window.HumanAtlas = {
-    App, DATA, recompute, soulCode, importSoulCode,
-    reset: () => { App.state = reset(); recompute(); go('#/'); },
+    App, DATA, recompute, soulCode, importSoulCode, switchActiveProfile,
+    reset: (opts) => { App.state = reset(opts); recompute(); refreshProfileBadge(); go('#/'); },
     /* 云端适配层：默认本地静默实现，暴露出来便于将来切换与调试 */
     cloud: { adapter: getAdapter(), local: LocalOnlyAdapter, consentCopy: CONSENT_COPY },
   };

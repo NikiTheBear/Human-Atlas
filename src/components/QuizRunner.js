@@ -671,6 +671,13 @@ export function renderQuiz(root, ctx) {
   quiz.appendChild(bar);
 
   /* ---------- 题面容器 ---------- */
+  const srStatus = el('div', {
+    id: 'quiz-sr-status',
+    class: 'sr-only',
+    'aria-live': 'polite',
+    'aria-atomic': 'true',
+  });
+  quiz.appendChild(srStatus);
   const cardHolder = el('div');
   quiz.appendChild(cardHolder);
 
@@ -761,6 +768,32 @@ export function renderQuiz(root, ctx) {
       readMs: elapsed,
       hiddenMs: hidden,
     });
+    state.inProgress[volId] = { currentIdx: current, updatedAt: Date.now() };
+    persist();
+  }
+
+  function setPyramidDraftOrValue(q, arr) {
+    const cleaned = Array.isArray(arr) ? arr.slice(0, 3) : [];
+    if (cleaned.length >= 3) {
+      setValue(q, cleaned);
+      return;
+    }
+    const a = answers();
+    if (cleaned.length === 0) {
+      delete a[q.id];
+    } else {
+      const prev = a[q.id];
+      if (prev && prev.value !== undefined) {
+        changesInQuestion += 1;
+        addChange(state, q.id);
+      }
+      a[q.id] = {
+        value: cleaned,
+        draft: true,
+        ms: focus.net(),
+        changes: changesInQuestion,
+      };
+    }
     state.inProgress[volId] = { currentIdx: current, updatedAt: Date.now() };
     persist();
   }
@@ -920,6 +953,7 @@ export function renderQuiz(root, ctx) {
 
     countLabel.innerHTML = `<b>${String(current + 1).padStart(2, '0')}</b> / ${String(qs.length).padStart(2, '0')}`;
     track.firstElementChild.style.width = `${((current + 1) / qs.length) * 100}%`;
+    srStatus.textContent = `第 ${current + 1} 题，共 ${qs.length} 题，${TYPE_LABEL[q.type] || q.type}：${q.prompt}`;
 
     backBtn.disabled = current === 0;
     syncNextState();
@@ -1032,7 +1066,7 @@ export function renderQuiz(root, ctx) {
       }));
     } else if (q.type === 'pyramid_top3') {
       card.appendChild(renderPyramid(q, savedValue, (arr) => {
-        setValue(q, arr);
+        setPyramidDraftOrValue(q, arr);
         syncNextState();
         refreshJumpNav();
       }));
@@ -1046,6 +1080,7 @@ export function renderQuiz(root, ctx) {
 
   /* ---------- 键盘 ---------- */
   const onKey = (e) => {
+    if (document.querySelector('.scrim')) return;
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1089,10 +1124,12 @@ export function renderQuiz(root, ctx) {
       else if (arr.length < 3) arr.push(item.key);
       else return;
 
-      setValue(q, arr);
+      setPyramidDraftOrValue(q, arr);
       // 就地刷新金字塔，不重建题卡 ⇒ 计时器不重置，遥测数据保持连续
       const pyr = cardHolder.querySelector('.pyramid');
       if (pyr && typeof pyr.setPicked === 'function') pyr.setPicked(arr);
+      syncNextState();
+      refreshJumpNav();
     }
   };
   window.addEventListener('keydown', onKey);

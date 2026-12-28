@@ -7,6 +7,8 @@
 
 import { clamp, round, mean, sortBy } from './utils.js';
 import { ALL_VOLUMES } from './storage.js';
+import { pressureSandbox } from './lab.js';
+import { scoreAllEcologies } from './ecology.js';
 
 /**
  * 「有效参与」的卷：已标记完成，或该卷里至少有一道题被答过。
@@ -20,7 +22,7 @@ export function activeVolumes(state) {
   const done = new Set(state?.completedVolumes || []);
   for (const [v, bucket] of Object.entries(state?.answersByVolume || {})) {
     if (v === '__express' || v.startsWith('__express_')) continue;
-    if (bucket && Object.keys(bucket).length) done.add(v);
+    if (bucket && Object.values(bucket).some((r) => r && !r.draft && r.value !== undefined && r.value !== null)) done.add(v);
   }
   return done;
 }
@@ -327,4 +329,62 @@ export function compareStates(a, b, DATA) {
 /** 判定昵称展示 */
 export function displayName(state, fallback = '这位朋友') {
   return (state?.nickname || '').trim() || fallback;
+}
+
+/**
+ * 双人高压冲突模拟：独立调节双方电量，对比常态（50/50）下的生态位涨跌与新爆发阴影碰撞。
+ * 纯函数，绝不修改输入 A / B。
+ */
+export function simulateDyadStress(A, B, energyA = 50, energyB = 50, DATA = {}) {
+  const eA = clamp(Number.isFinite(energyA) ? energyA : 50, 0, 100);
+  const eB = clamp(Number.isFinite(energyB) ? energyB : 50, 0, 100);
+  const baseScoresA = { ...(A?.computedScores || {}) };
+  const baseScoresB = { ...(B?.computedScores || {}) };
+
+  const baseA = { ...(A || {}), computedScores: baseScoresA };
+  const baseB = { ...(B || {}), computedScores: baseScoresB };
+  const base = compareStates(baseA, baseB, DATA);
+  const baseEco = base.ok
+    ? scoreAllEcologies(baseA, baseB, base.dims, { a: baseA.maskIndex, b: baseB.maskIndex })
+    : { list: [], best: null, missing: [] };
+
+  const simA = pressureSandbox(baseScoresA, eA);
+  const simB = pressureSandbox(baseScoresB, eB);
+  const stA = { ...(A || {}), computedScores: simA.scores };
+  const stB = { ...(B || {}), computedScores: simB.scores };
+  const stressed = compareStates(stA, stB, DATA);
+  const stressedEco = stressed.ok
+    ? scoreAllEcologies(stA, stB, stressed.dims, { a: stA.maskIndex, b: stB.maskIndex })
+    : { list: [], best: null, missing: [] };
+
+  const baseEcoMap = new Map((baseEco.list || []).map((e) => [e.id, e]));
+  const ecoDeltas = (stressedEco.list || []).map((e) => {
+    const b = baseEcoMap.get(e.id);
+    const baseVal = b ? round(b.value, 1) : round(e.value, 1);
+    const stVal = round(e.value, 1);
+    return { id: e.id, name: e.name, base: baseVal, stressed: stVal, delta: round(stVal - baseVal, 1) };
+  });
+
+  const colKey = (c) => c.id || c.title;
+  const baseColSet = new Set((base.collisions || []).map(colKey));
+  const stressColSet = new Set((stressed.collisions || []).map(colKey));
+  const newCollisions = (stressed.collisions || []).filter((c) => !baseColSet.has(colKey(c)));
+  const resolvedCollisions = (base.collisions || []).filter((c) => !stressColSet.has(colKey(c)));
+
+  const overallDelta = (Number.isFinite(stressed.overall) && Number.isFinite(base.overall))
+    ? round(stressed.overall - base.overall, 1)
+    : 0;
+
+  return {
+    base,
+    stressed,
+    baseEco,
+    stressedEco,
+    ecoDeltas,
+    newCollisions,
+    resolvedCollisions,
+    overallDelta,
+    energyA: eA,
+    energyB: eB,
+  };
 }

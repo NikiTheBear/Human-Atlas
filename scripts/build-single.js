@@ -81,6 +81,10 @@ for (const file of order) {
   if (aliasImport) {
     throw new Error(`[single] ${rel} 使用了带别名的 import，内联后会丢失：${aliasImport[0]}`);
   }
+  const nsOrReexport = raw.match(/^\s*(?:import\s+\*\s+as\s+[A-Za-z_$][\w$]*\s+from|export\s+(?:\*|\{[^}]*\})\s+from)\b/m);
+  if (nsOrReexport) {
+    throw new Error(`[single] ${rel} 使用了内联不支持的 import/export 语法：${nsOrReexport[0].trim()}`);
+  }
 
   let code = raw
     .replace(IMPORT_RE, '')                                   // 去掉 import
@@ -149,6 +153,8 @@ const guardScript = `
 
 const template = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 
+const safeAppCode = appCode.replace(/<\/script/gi, '<\\/script');
+
 let html = template
   .replace(/\s*<link rel="stylesheet"[^>]*>/g, '')
   .replace(/\s*<link rel="manifest"[^>]*>/g, '')
@@ -156,7 +162,7 @@ let html = template
   .replace('</head>', () => `${styleBlock}\n</head>`)
   .replace(
     /\s*<script type="module" src="src\/main\.js"><\/script>/,
-    () => `\n<script>\n(function () {\n'use strict';\n\n${appCode}\n\n})();\n</script>`,
+    () => `\n<script>\n(function () {\n'use strict';\n\n${safeAppCode}\n\n})();\n</script>`,
   )
   .replace('</body>', () => `${guardScript}\n</body>`);
 

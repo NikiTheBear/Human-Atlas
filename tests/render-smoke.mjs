@@ -409,6 +409,7 @@ async function launch(exe) {
   await session.send('Page.enable');
   await session.send('Runtime.enable');
   await session.send('Log.enable');
+  await session.send('Network.enable');
 
   return {
     session,
@@ -955,6 +956,703 @@ async function runChecks(browser, base) {
 
   // 5) 清理导诊偏好以免污染后续检查
   await evalJson(`localStorage.removeItem('human-atlas::activeScenario')`);
+
+  /* ============ 4.4c P0/P1 回归冒烟（带参数乔哈里链接 / 长图海报 / 单卷重测） ============ */
+  const jParamCode = await evalJson(`(async () => {
+    const jmod = await import('/src/core/johari.js');
+    return jmod.encodeJohari(Object.fromEntries(jmod.JOHARI_DIMS.map((d) => [d, 60])), '外链好友');
+  })()`);
+  await open(`#/johari/${jParamCode}?from=singlemessage`);
+  const jParamCheck = await evalJson(`({
+    hasError: document.body.innerText.includes('印象码无法解析'),
+    qCount: document.querySelectorAll('.johari-q').length,
+  })`);
+  check('乔哈里邀约链接带微信 ?from= 参数时仍正常加载 12 题盲猜',
+    !jParamCheck.hasError && jParamCheck.qCount === 12,
+    JSON.stringify(jParamCheck));
+
+  await open('#/report');
+  const longPosterCheck = await evalJson(`(async () => {
+    const mod = await import('/src/components/Exporter.js');
+    const rep = {
+      archetype: { best: { name: '古典守门人', latin: 'The Gatekeeper', keywords: ['秩序', '克制'], verdict: '稳固而清醒。' } },
+      scores: { big5_open: 62, big5_order: 74, big5_assert: 55, big5_compassion: 66, big5_compliance: 58, big5_rumination: 48, light_humanism: 70, dark_mach: 40 },
+      gifts: [{ name: '秩序', gift_title: '有序推进', gift_desc: '稳定落地复杂事务' }],
+      shadows: [{ name: '警觉', shadow_title: '过度设防', shadow_desc: '难以彻底松弛' }],
+      cross: [
+        { id: 'CR_01', tag: '核心张力', title: '跨卷示例一', insight: '第一条跨卷读心洞察文案，用来验证长图卡片不会把绝对 Y 累加到下一张卡片。' },
+        { id: 'CR_02', tag: '行为镜像', title: '跨卷示例二', insight: '第二条跨卷读心洞察文案，同样需要落在 2800px 画布内部。' },
+      ],
+      values: [{ name: '自由' }, { name: '尊严' }],
+      dimRows: [{ name: '秩序', score: 74 }, { name: '开放', score: 62 }],
+      completed: ['vol1', 'vol2', 'vol3'],
+      totalVolumes: 16,
+      mask: { value: 42 },
+    };
+    const blob = await mod.exportPoster(rep, { long: true, theme: 'light', nickname: 'Smoke' });
+    return { type: blob?.type, size: blob?.size || 0 };
+  })()`);
+  check('全景长图 PNG（含跨卷读心卡片）真 Canvas 可正常导出',
+    longPosterCheck.type === 'image/png' && longPosterCheck.size > 10000,
+    JSON.stringify(longPosterCheck));
+
+  await open('#/report/vol1');
+  const retakeCheck = await evalJson(`(async () => {
+    const beforeDone = window.HumanAtlas.App.state.completedVolumes.includes('vol1');
+    const vol1Dims = window.HumanAtlas.DATA.volumes.vol1.dimensions || [];
+    const beforeDims = vol1Dims.filter((d) => Number.isFinite(window.HumanAtlas.App.state.computedScores?.[d])).length;
+    const retakeBtn = [...document.querySelectorAll('.report-actions button')].find((b) => /重新作答此卷|重测/.test(b.textContent));
+    if (!retakeBtn) return { ok: false, reason: 'no retake btn' };
+    retakeBtn.click();
+    const confirmBtn = [...document.querySelectorAll('.dialog__foot button')].find((b) => /重测/.test(b.textContent));
+    if (!confirmBtn) return { ok: false, reason: 'no confirm btn' };
+    confirmBtn.click();
+    const afterDone = window.HumanAtlas.App.state.completedVolumes.includes('vol1');
+    const afterDims = vol1Dims.filter((d) => Number.isFinite(window.HumanAtlas.App.state.computedScores?.[d])).length;
+    return { ok: true, beforeDone, beforeDims, afterDone, afterDims };
+  })()`);
+  check('单卷报告点击重测确认后会真实清除 App.state.completedVolumes 与该卷维度分',
+    retakeCheck.ok && retakeCheck.beforeDone && !retakeCheck.afterDone && retakeCheck.beforeDims > 0 && retakeCheck.afterDims === 0,
+    JSON.stringify(retakeCheck));
+
+  /* ============ 4.4d Wave 3A (HA-1..HA-5) 真浏览器 E2E 冒烟 ============ */
+  await evalJson(`(() => {
+    window.HumanAtlas.importSoulCode(${JSON.stringify(CODE8)}, { merge: true });
+    return true;
+  })()`);
+  await open('#/report');
+  const ha1Check = await evalJson(`(() => {
+    const toggle = document.querySelector('.arch-drawer__toggle');
+    if (toggle) toggle.click();
+    const dualCards = document.querySelectorAll('.arch-dual-card').length;
+    const archCards = document.querySelectorAll('.arch-mini').length;
+    const archFold = document.querySelector('#r-archives .rfold__toggle');
+    if (archFold) archFold.click();
+    const totalRows = document.querySelectorAll('.solo-micro__row').length;
+    const search = document.querySelector('.solo-micro__search');
+    if (search) { search.value = '傲慢'; search.dispatchEvent(new Event('input', { bubbles: true })); }
+    const filteredRows = document.querySelectorAll('.solo-micro__row').length;
+    const firstRow = document.querySelector('.solo-micro__row');
+    if (firstRow) firstRow.click();
+    const hasDrawer = !!document.querySelector('.solo-micro__drawer')?.innerText?.includes('原题证据溯源');
+    if (search) { search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); }
+    return { dualCards, archCards, totalRows, filteredRows, hasDrawer };
+  })()`);
+  check('HA-1 36 原型双轨抽屉、127 维显微镜检索与单维溯源抽屉正常渲染',
+    ha1Check.dualCards === 2 && ha1Check.archCards === 36 && ha1Check.totalRows >= 50
+      && ha1Check.filteredRows >= 1 && ha1Check.filteredRows < ha1Check.totalRows && ha1Check.hasDrawer,
+    JSON.stringify(ha1Check));
+
+  const ha2Solo = await evalJson(`(() => {
+    const rng = document.querySelector('#r-sandbox input[type="range"]');
+    if (rng) { rng.value = '12'; rng.dispatchEvent(new Event('input', { bubbles: true })); }
+    return new Promise((resolve) => setTimeout(() => {
+      const text = document.querySelector('#sandbox-chain')?.innerText || '';
+      resolve({ ok: text.includes('电量引发的结构连锁反应') && text.length > 30, len: text.length });
+    }, 120));
+  })()`);
+  check('HA-2 压力沙盒拖至 12 实时更新联动连锁面板', ha2Solo.ok, JSON.stringify(ha2Solo));
+
+  const ha3Check = await evalJson(`(async () => {
+    const sealBtn = document.querySelector('#timeline-seal-btn');
+    const ta = document.querySelector('#r-timeline textarea');
+    const saveCodeBtn = [...document.querySelectorAll('#r-timeline button')].find((b) => b.textContent.includes('收进时光库'));
+    if (ta && saveCodeBtn) { ta.value = ${JSON.stringify(CODE8)}; saveCodeBtn.click(); }
+    if (sealBtn) sealBtn.click();
+    const hasCurve = !!document.querySelector('.timeline-curve-svg');
+    const expBtn = document.querySelector('.mirror-card .exp-add-btn');
+    if (expBtn) expBtn.click();
+    const btnSaved = !!expBtn?.classList.contains('is-saved');
+    const trackerCount = document.querySelectorAll('#alchemy-experiments .exp-item').length;
+    const mod = await import('/src/components/Exporter.js');
+    const capBlob = await mod.exportCapsulePoster({
+      nickname: 'Smoke',
+      past: { tag: '过去', stamp: '2025-11', maskIndex: 42, completedCount: 8, archetype: '古典守门人' },
+      now: { tag: '此刻', stamp: '2026-12', maskIndex: 48, completedCount: 16, archetype: '丝绒棋手' },
+      diff: { rows: [1, 2, 3], meanShift: 2.5, verdict: '局部稳步演化', top5: [{ name: '傲慢', past: 45, now: 58, delta: 13 }] },
+    }, { theme: 'light' });
+    return { hasCurve, btnSaved, trackerCount, capType: capBlob?.type, capSize: capBlob?.size || 0 };
+  })()`);
+  check('HA-3 时间胶囊 2.0 封存/折线图/战报 PNG 与炼金实验本持久化正常',
+    ha3Check.hasCurve && ha3Check.btnSaved && ha3Check.trackerCount >= 1
+      && ha3Check.capType === 'image/png' && ha3Check.capSize > 10000,
+    JSON.stringify(ha3Check));
+
+  await open(`#/compare?with=${encodeURIComponent(CODE8)}`);
+  await sleep(350);
+  const ha2Cmp = await evalJson(`(() => {
+    const det = document.querySelector('#cmp-stress');
+    if (det) det.open = true;
+    const preset = [...document.querySelectorAll('#cmp-stress button')].find((b) => b.textContent.includes('深夜双双耗竭'));
+    if (preset) preset.click();
+    const ecoRows = document.querySelectorAll('.cmp-stress__eco').length;
+    const swA = document.querySelector('#subtext-switch button[data-side="a"]');
+    if (swA) swA.click();
+    const swOk = !swA || swA.classList.contains('is-on');
+    const hasCmpByok = !!document.querySelector('#cmp-byok-panel');
+    return { ecoRows, swOk, hasCmpByok };
+  })()`);
+  check('HA-2 & HA-4 双人高压冲突模拟、潜台词双向切换与 BYOK 面板正常',
+    ha2Cmp.ecoRows === 7 && ha2Cmp.swOk && ha2Cmp.hasCmpByok,
+    JSON.stringify(ha2Cmp));
+
+  await open('#/squad');
+  const ha4Squad = await evalJson(`(() => {
+    const tas = [...document.querySelectorAll('.squad-slot textarea')];
+    if (tas[0] && !tas[0].value.trim()) tas[0].value = ${JSON.stringify(CODE8)};
+    if (tas[1]) tas[1].value = ${JSON.stringify(CODE8)};
+    if (tas[2]) tas[2].value = ${JSON.stringify(CODE8)};
+    const genBtn = [...document.querySelectorAll('.squad-input button')].find((b) => b.textContent.includes('生成群像'));
+    if (genBtn) genBtn.click();
+    const hasRadar = !!document.querySelector('#squad-radar svg');
+    const cellBtn = document.querySelector('.aff-cell-btn');
+    if (cellBtn) cellBtn.click();
+    const drawerOpen = document.querySelector('#squad-pair-drawer')?.style?.display === 'block';
+    const hasPatch = !!document.querySelector('#squad-patch');
+    const hasSqByok = !!document.querySelector('#squad-byok-panel');
+    return { hasRadar, drawerOpen, hasPatch, hasSqByok };
+  })()`);
+  check('HA-4 群像能力包络雷达、缘分矩阵点击穿透、补位蓝图与 BYOK 面板正常',
+    ha4Squad.hasRadar && ha4Squad.drawerOpen && ha4Squad.hasPatch && ha4Squad.hasSqByok,
+    JSON.stringify(ha4Squad));
+
+  await open('#/johari');
+  const ha4Johari = await evalJson(`(() => ({
+    hasAiBar: !!document.querySelector('#johari-ai-prompt'),
+    hasByok: !!document.querySelector('#johari-byok-panel'),
+  }))()`);
+  check('HA-4 乔哈里窗具备 AI 精读密文按钮与 BYOK 面板',
+    ha4Johari.hasAiBar && ha4Johari.hasByok,
+    JSON.stringify(ha4Johari));
+
+  await open('#/hub');
+  const ha5Hub = await evalJson(`(() => {
+    const profCard = [...document.querySelectorAll('.tool-card')].find((b) => b.textContent.includes('切换本地档案'));
+    if (profCard) profCard.click();
+    const inp = document.querySelector('.profiles-create input');
+    const addBtn = document.querySelector('.profiles-create button');
+    if (inp && addBtn) { inp.value = '访客冒烟'; addBtn.click(); }
+    const countAfterAdd = document.querySelectorAll('.profile-row').length;
+    const delBtn = document.querySelector('.profile-row__del');
+    if (delBtn) delBtn.click();
+    const closeBtn = document.querySelector('.dialog__x');
+    if (closeBtn) closeBtn.click();
+    const impCard = [...document.querySelectorAll('.tool-card')].find((b) => b.textContent.includes('导入存档码'));
+    if (impCard) impCard.click();
+    const hasFileIn = !!document.querySelector('.import-dropzone input[type="file"]');
+    const closeBtn2 = document.querySelector('.dialog__x');
+    if (closeBtn2) closeBtn2.click();
+    return { hasProfCard: !!profCard, countAfterAdd, hasFileIn };
+  })()`);
+  check('HA-5 多档案槽位新建/清理与导入弹窗 .json 文件控件正常',
+    ha5Hub.hasProfCard && ha5Hub.countAfterAdd === 2 && ha5Hub.hasFileIn,
+    JSON.stringify(ha5Hub));
+
+  /* ============ 4.4e Wave 3B (HA-6..HA-9) 真浏览器 E2E 冒烟 ============ */
+  // HA-6: 注入 vol12 / vol15 分数验证九型九芒星与 TKI×PAC 冲突剧场图
+  await evalJson(`(() => {
+    const st = window.HumanAtlas.App.state;
+    Object.assign(st.computedScores, {
+      enn_1: 62, enn_2: 48, enn_3: 55, enn_4: 74, enn_5: 84, enn_6: 58, enn_7: 44, enn_8: 52, enn_9: 60,
+      inst_sp: 78, inst_sx: 64, inst_so: 42,
+      tki_competing: 50, tki_collaborating: 80, tki_compromising: 66, tki_avoiding: 38, tki_accommodating: 46,
+      pac_parent: 54, pac_adult: 82, pac_child: 34,
+    });
+    if (!st.completedVolumes.includes('vol12')) st.completedVolumes.push('vol12');
+    if (!st.completedVolumes.includes('vol15')) st.completedVolumes.push('vol15');
+    localStorage.setItem('human-atlas::state::v4', JSON.stringify(st));
+    return true;
+  })()`);
+  await open('#/report/vol12');
+  const ha6v12 = await evalJson(`({
+    hasSvg: !!document.querySelector('.enneagram-svg'),
+    nodes: document.querySelectorAll('.enneagram-svg [data-enn]').length,
+    instRows: document.querySelectorAll('.enneagram-inst-row').length,
+    title: document.querySelector('.cover-title')?.textContent || '',
+  })`);
+  check('HA-6 vol12 单卷报告渲染九型九芒星（9 顶点 + 本能副型 + 侧翼标题）',
+    ha6v12.hasSvg && ha6v12.nodes === 9 && ha6v12.instRows === 3 && ha6v12.title.includes('5w4'),
+    JSON.stringify(ha6v12));
+
+  await open('#/report/vol15');
+  const ha6v15 = await evalJson(`({
+    hasSvg: !!document.querySelector('.conflict-svg'),
+    bubbles: document.querySelectorAll('.conflict-svg [data-tki-bubble]').length,
+    bars: document.querySelectorAll('.conflict-svg [data-pac-bar]').length,
+  })`);
+  check('HA-6 vol15 单卷报告渲染 TKI×PAC 冲突剧场图（5 气泡 + 3 柱）',
+    ha6v15.hasSvg && ha6v15.bubbles === 5 && ha6v15.bars === 3,
+    JSON.stringify(ha6v15));
+
+  // HA-7: 单卷真图谱海报 + 隐私脱敏模式 + 打印编排器 afterprint 清理
+  await open('#/report/vol1');
+  const ha7VolPoster = await evalJson(`(async () => {
+    const mod = await import('/src/components/Exporter.js');
+    const svgEl = document.querySelector('.chart-card svg');
+    const blob = await mod.exportVolumePoster(
+      { volume_id: 'vol1', index: 1, title: '光影圣殿', subtitle: '七美德与七原罪' },
+      {
+        typo: { title: '谦卑 × 傲慢张力型', tag: '示例张力' },
+        gifts: [{ name: '谦卑', score: 66, gift_title: '克制自省', gift_desc: '保持清醒边界' }],
+        shadows: [{ name: '傲慢', score: 60, shadow_title: '难以示弱', alchemy_tip: '先问对方怎么看' }],
+        svgEl,
+        theme: 'light',
+        nickname: 'PrivacyName',
+        privacy: { hideName: true, hideScores: true },
+      },
+    );
+    const fullPrivacy = await mod.exportPoster({
+      archetype: { best: { name: '古典守门人', latin: 'Gatekeeper', keywords: ['秩序'], verdict: '稳固。' } },
+      scores: { big5_open: 62, big5_order: 74, big5_assert: 55, light_humanism: 70, dark_mach: 40 },
+      gifts: [], shadows: [], values: [], dimRows: [{ name: '秩序', score: 74 }],
+      completed: ['vol1'], totalVolumes: 16, mask: { value: 42 },
+    }, { long: false, theme: 'dark', nickname: 'HiddenNick', privacy: { hideName: true, hideScores: true } });
+    return { hasSvg: !!svgEl, vType: blob?.type, vSize: blob?.size || 0, pType: fullPrivacy?.type, pSize: fullPrivacy?.size || 0 };
+  })()`);
+  check('HA-7 单卷真图谱海报与隐私脱敏海报真 Canvas 可导出 >15KB PNG',
+    ha7VolPoster.hasSvg && ha7VolPoster.vType === 'image/png' && ha7VolPoster.vSize > 15000
+      && ha7VolPoster.pType === 'image/png' && ha7VolPoster.pSize > 10000,
+    JSON.stringify(ha7VolPoster));
+
+  // HA-9: 在 vol1 单卷报告写入馆员手记并验证刷新后保留 + Markdown 导出包含
+  const ha9Note = await evalJson(`(async () => {
+    const tgl = document.querySelector('.note-box__toggle');
+    if (tgl) tgl.click();
+    const ta = document.querySelector('.note-box__input');
+    if (!ta) return { ok: false, reason: 'no note ta' };
+    ta.value = '冒烟馆员手记测试文本';
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    const mod = await import('/src/components/Exporter.js');
+    const md = mod.buildMarkdown({ completed: ['vol1'], scores: {} }, {
+      notes: window.HumanAtlas.App.state.notes,
+      volumes: window.HumanAtlas.DATA.volumes,
+    });
+    return { ok: true, hasMd: md.includes('冒烟馆员手记测试文本') && md.includes('馆员私人手记') };
+  })()`);
+  await open('#/report/vol1');
+  const ha9Persist = await evalJson(`({
+    val: document.querySelector('.note-box__input')?.value || '',
+  })`);
+  check('HA-9 单卷馆员手记可持久化并收录于 Markdown 导出',
+    ha9Note.ok && ha9Note.hasMd && ha9Persist.val === '冒烟馆员手记测试文本',
+    JSON.stringify({ ha9Note, ha9Persist }));
+
+  // HA-7 打印编排器 + HA-8 弹窗焦点陷阱与归还 + 双面镜全部翻转 + 大字号 375px 零溢出
+  await open('#/report');
+  const ha78Report = await evalJson(`(() => {
+    // 双面镜全部翻转
+    const flipAll = document.querySelector('#mirror-flip-all');
+    if (flipAll) flipAll.click();
+    const cards = [...document.querySelectorAll('#r-mirror .mirror-card')];
+    const allFlipped = cards.length > 0 && cards.every((c) => c.classList.contains('is-flipped'));
+    // 打开打印编排器并验证焦点陷阱 + dataset.printHide + Esc 归还焦点
+    const expFold = document.querySelector('#r-export .rfold__toggle');
+    if (expFold) expFold.click();
+    const printBtn = document.querySelector('#report-print-btn');
+    if (printBtn) { printBtn.focus(); printBtn.click(); }
+    const dlg = document.querySelector('.dialog');
+    const preset = document.querySelector('#print-preset-compact');
+    if (preset) preset.click();
+    const hideCompact = document.body.dataset.printHide || '';
+    // 测试 Tab 焦点循环不逃逸
+    const evTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    window.dispatchEvent(evTab);
+    const focusInside = !!(dlg && dlg.contains(document.activeElement));
+    // 测试开始打印后 afterprint 清理
+    const goPrint = [...document.querySelectorAll('.dialog__foot button')].find((b) => b.textContent.includes('开始打印'));
+    const origPrint = window.print;
+    window.print = () => {};
+    if (goPrint) goPrint.click();
+    window.dispatchEvent(new Event('afterprint'));
+    window.print = origPrint;
+    const hideAfter = document.body.dataset.printHide || '';
+    // 再开弹窗按 Esc 验证焦点归还
+    if (printBtn) { printBtn.focus(); printBtn.click(); }
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const restoredFocus = document.activeElement === printBtn;
+    return {
+      allFlipped,
+      hasToc: !!document.querySelector('.report-toc'),
+      hideCompact,
+      hideAfter,
+      focusInside,
+      restoredFocus,
+    };
+  })()`);
+  check('HA-7 & HA-8 双面镜全翻、悬浮目录、打印编排器清理与弹窗焦点陷阱/归还正常',
+    ha78Report.allFlipped && ha78Report.hasToc
+      && ha78Report.hideCompact.includes('archives') && ha78Report.hideAfter === ''
+      && ha78Report.focusInside && ha78Report.restoredFocus,
+    JSON.stringify(ha78Report));
+
+  // HA-8 舒朗大字号 375px 零横向溢出
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+  await evalJson(`document.documentElement.setAttribute('data-font-scale', 'lg')`);
+  await sleep(150);
+  const lgOverflow = await evalJson(`({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
+  await evalJson(`document.documentElement.setAttribute('data-font-scale', 'std')`);
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+  check('HA-8 大字号模式下 375px 视口仍零横向溢出',
+    lgOverflow.sw <= lgOverflow.iw + 1,
+    JSON.stringify(lgOverflow));
+
+  // HA-9 第二辑 10 题切面微诊包路由渲染
+  await open('#/express/pack/mind');
+  const ha9Mind = await evalJson(`({ text: document.body.innerText })`);
+  await open('#/express/pack/wealth');
+  const ha9Wealth = await evalJson(`({ text: document.body.innerText })`);
+  check('HA-9 #/express/pack/mind 与 #/express/pack/wealth 正常渲染',
+    ha9Mind.text.includes('认知星盘与道德阵营') && ha9Mind.text.includes('10')
+      && ha9Wealth.text.includes('金钱脚本与时间观') && ha9Wealth.text.includes('10'),
+    'pack intro check');
+
+  /* ============ 4.4f Wave 3C (HA-10..HA-12) 真浏览器 E2E 冒烟 ============ */
+  // E2E-14: HA-10 个人报告 127 维合成常模参考带
+  await open('#/report');
+  await sleep(220);
+  const ha10Solo = await evalJson(`(async () => {
+    const fold = document.querySelector('#r-archives .rfold__toggle');
+    if (fold && fold.getAttribute('aria-expanded') !== 'true') fold.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const micro = document.querySelector('#solo-microscope');
+    const badge = micro?.querySelector('.norm-badge')?.textContent?.trim() || '';
+    const disc = micro?.querySelector('.norm-legend__disc')?.textContent || '';
+    const outer = micro?.querySelector('.solo-micro__norm-outer');
+    const iqr = micro?.querySelector('.solo-micro__norm-iqr');
+    const p50 = micro?.querySelector('.solo-micro__norm-p50');
+    const row = micro?.querySelector('.solo-micro__row');
+    if (row) row.click();
+    const normCardText = micro?.querySelector('.norm-card')?.innerText || '';
+    const tgl = micro?.querySelector('.norm-legend__toggle input[type="checkbox"]');
+    if (tgl) { tgl.checked = false; tgl.dispatchEvent(new Event('change', { bubbles: true })); }
+    const hiddenOk = !!micro?.querySelector('.solo-micro.is-norm-hidden');
+    if (tgl) { tgl.checked = true; tgl.dispatchEvent(new Event('change', { bubbles: true })); }
+    return {
+      badge,
+      disc,
+      hasBands: !!(outer && iqr && p50),
+      outerLeft: outer?.style?.left || '',
+      normCardHasP: /P\\d+/.test(normCardText) && normCardText.includes('P10='),
+      hiddenOk,
+      rsec: document.querySelectorAll('.rsec').length,
+      toggles: document.querySelectorAll('.rfold__toggle').length,
+    };
+  })()`);
+  check('HA-10 个人报告 #solo-microscope 渲染合成常模参考带与开关（不破坏 rsec/toggles）',
+    ha10Solo.badge === '合成参考常模 (N=10,000)'
+      && ha10Solo.disc.includes('非真实人口流行病学常模')
+      && ha10Solo.hasBands
+      && ha10Solo.normCardHasP
+      && ha10Solo.hiddenOk
+      && ha10Solo.rsec === 10
+      && ha10Solo.toggles === 3,
+    JSON.stringify(ha10Solo));
+
+  // E2E-15: HA-10 双人合盘 7 生态位合成常模分位胶囊
+  await open(`#/compare?with=${encodeURIComponent(CODE8)}`);
+  await sleep(300);
+  const ha10Cmp = await evalJson(`(() => {
+    const ecoBadge = document.querySelector('.norm-legend--eco .norm-badge')?.textContent?.trim() || '';
+    const pills = [...document.querySelectorAll('.eco-norm-pill')].map((n) => n.textContent.trim());
+    const tgl = document.querySelector('.eco-break__toggle');
+    if (tgl) tgl.click();
+    const normLine = document.querySelector('.eco-break__norm-line')?.textContent || '';
+    return { ecoBadge, pillCount: pills.length, allValid: pills.every((t) => /^合成常模 P\\d+$/.test(t)), normLine };
+  })()`);
+  check('HA-10 双人合盘 7 大生态位全部展示合法合成常模分位胶囊与参考带',
+    ha10Cmp.ecoBadge === '合成参考常模 (N=10,000)'
+      && ha10Cmp.pillCount === 7
+      && ha10Cmp.allValid
+      && ha10Cmp.normLine.includes('P10') && !ha10Cmp.normLine.includes('NaN'),
+    JSON.stringify(ha10Cmp));
+
+  // E2E-16: HA-11 浏览器端侧 AI 真实降级路径（无头默认）
+  await open('#/report');
+  await sleep(200);
+  const ha11Fallback = await evalJson(`(async () => {
+    const expFold = document.querySelector('#r-export .rfold__toggle');
+    if (expFold && expFold.getAttribute('aria-expanded') !== 'true') expFold.click();
+    const panel = document.querySelector('#byok-panel');
+    const defaultByokVisible = !!panel?.querySelector('input[type="url"]')?.offsetParent;
+    const capPrompt = document.querySelector('#byok-panel-cap-prompt')?.textContent || '';
+    const capGpu = document.querySelector('#byok-panel-cap-gpu')?.textContent || '';
+    const localTab = panel?.querySelector('.byok-mode-btn[data-mode="on-device"]');
+    if (localTab) localTab.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const hasFallback = !!panel?.querySelector('.byok-ondevice-fallback') && panel.querySelector('.byok-ondevice-fallback').style.display !== 'none';
+    const ollamaBtn = [...(panel?.querySelectorAll('.byok-ondevice-fallback button') || [])].find((b) => b.textContent.includes('Ollama'));
+    if (ollamaBtn) ollamaBtn.click();
+    const backUrl = panel?.querySelector('input[type="url"]')?.value || '';
+    return { defaultByokVisible, capPrompt, capGpu, hasFallback, backUrl };
+  })()`);
+  check('HA-11 端侧内置 AI 无头默认优雅降级并可一键切回本地 Ollama',
+    ha11Fallback.defaultByokVisible
+      && ha11Fallback.capPrompt.includes('Prompt API')
+      && ha11Fallback.capGpu.includes('WebGPU')
+      && ha11Fallback.hasFallback
+      && ha11Fallback.backUrl.includes('11434'),
+    JSON.stringify(ha11Fallback));
+
+  // E2E-17: HA-11 Mock window.LanguageModel 流式深谈、多轮追问与 destroy()
+  const ha11MockNetStart = (browser.cdp.events || []).length;
+  await evalJson(`(() => {
+    window.__lmDestroyCount = 0;
+    window.LanguageModel = {
+      availability: async () => 'available',
+      create: async () => ({
+        async *promptStreaming(q) {
+          if (String(q).includes('追问测试')) {
+            yield '**追问回应**：继续观察你的触发点。';
+          } else {
+            yield '## 端侧分析\\n\\n';
+            yield '**零出境结论**：数据未离开本机。';
+          }
+        },
+        destroy() { window.__lmDestroyCount += 1; },
+      }),
+    };
+  })()`);
+  await evalJson(`(async () => {
+    location.hash = '#/guide';
+    await new Promise((r) => setTimeout(r, 80));
+    location.hash = '#/report';
+    await new Promise((r) => setTimeout(r, 150));
+  })()`);
+  await sleep(180);
+  const ha11Mock = await evalJson(`(async () => {
+    const expFold = document.querySelector('#r-export .rfold__toggle');
+    if (expFold && expFold.getAttribute('aria-expanded') !== 'true') expFold.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const panel = document.querySelector('#byok-panel');
+    const capText = document.querySelector('#byok-panel-cap-prompt')?.textContent || '';
+    const localTab = panel?.querySelector('.byok-mode-btn[data-mode="on-device"]');
+    if (localTab) localTab.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const runBtn = [...(panel?.querySelectorAll('.byok-actions button') || [])].find((b) => b.textContent.includes('开始端侧深谈'));
+    if (runBtn) runBtn.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const firstTurn = panel?.querySelector('.byok-turn--assistant .byok-md')?.innerText || '';
+    const followTa = panel?.querySelector('.byok-follow textarea');
+    const followBtn = [...(panel?.querySelectorAll('.byok-follow button') || [])].find((b) => b.textContent.includes('继续追问'));
+    if (followTa && followBtn) {
+      followTa.value = '追问测试：明天怎么办？';
+      followBtn.click();
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    const turnCount = panel?.querySelectorAll('.byok-turn--assistant').length || 0;
+    const resetBtn = [...(panel?.querySelectorAll('.byok-follow button') || [])].find((b) => b.textContent.includes('开启新对话'));
+    if (resetBtn) resetBtn.click();
+    const destroys = window.__lmDestroyCount || 0;
+    delete window.LanguageModel;
+    delete window.__lmDestroyCount;
+    return { capText, firstTurn, turnCount, destroys };
+  })()`);
+  const ha11MockHttp = (browser.cdp.events || []).slice(ha11MockNetStart)
+    .filter((e) => e.method === 'Network.requestWillBeSent')
+    .map((e) => e.params?.request?.url || '')
+    .filter((u) => /^https?:\/\//.test(u)
+      && !u.startsWith(base)
+      && !u.startsWith('https://fonts.loli.net/')
+      && !u.startsWith('https://gstatic.loli.net/'));
+  check('HA-11 mock LanguageModel 流式推理、追问、destroy() 与零外部 HTTP 请求正常',
+    ha11Mock.capText.includes('就绪')
+      && ha11Mock.firstTurn.includes('零出境结论')
+      && ha11Mock.turnCount === 2
+      && ha11Mock.destroys >= 1
+      && ha11MockHttp.length === 0,
+    JSON.stringify({ ha11Mock, ha11MockHttp }));
+
+  // E2E-18: HA-12 双人合盘 E2EE 本地房间完整往返（建房 -> 解密进房 -> 加密回传 -> 刷新解密 -> 焚毁）
+  await open('#/compare');
+  await sleep(200);
+  const ha12CmpCreate = await evalJson(`(async () => {
+    const det = document.querySelector('#cmp-e2ee-room');
+    if (!det) return { ok: false, reason: 'missing #cmp-e2ee-room' };
+    det.open = true;
+    const createBtn = det.querySelector('.e2ee-create-btn');
+    if (createBtn) createBtn.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const url = det.querySelector('.e2ee-room__url')?.textContent?.trim() || '';
+    const rawStore = localStorage.getItem('human-atlas::local::rooms') || '';
+    const key = (url.match(/#key=([A-Za-z0-9\\-_]+)/) || [])[1] || '';
+    return {
+      ok: true,
+      url,
+      key,
+      hasPlainCode: rawStore.includes('HA4-'),
+      hasKeyLeak: key ? rawStore.includes(key) : true,
+    };
+  })()`);
+  let ha12CmpRoundtrip = { ok: false };
+  if (ha12CmpCreate.ok && ha12CmpCreate.url) {
+    const joinHash = ha12CmpCreate.url.slice(ha12CmpCreate.url.indexOf('#/join'));
+    await open(joinHash);
+    await sleep(350);
+    const guestSend = await evalJson(`(async () => {
+      const banner = !!document.querySelector('#e2ee-compare-join-banner');
+      const btn = document.querySelector('#e2ee-send-compare-reply');
+      if (btn) btn.click();
+      await new Promise((r) => setTimeout(r, 200));
+      return { banner, sentText: btn?.textContent || '' };
+    })()`);
+    // 回到原页面测试焚毁后无法再进房
+    const roomIdMatch = (joinHash.match(/room=(rm_[A-Za-z0-9\-_]+)/) || [])[1] || '';
+    const burnRes = await evalJson(`(async () => {
+      const mod = await import('/src/core/cloudAdapter.js');
+      const tok = mod.loadE2eeHostToken(${JSON.stringify(roomIdMatch)});
+      const rm = await mod.LocalOnlyAdapter.fetchInviteRoom(${JSON.stringify(roomIdMatch)});
+      const del = await mod.LocalOnlyAdapter.deleteInviteRoom(${JSON.stringify(roomIdMatch)}, tok);
+      return { guestCount: rm.guests?.length || 0, deleted: !!del.ok };
+    })()`);
+    await open(joinHash);
+    await sleep(220);
+    const afterBurn = await evalJson(`document.body.innerText`);
+    ha12CmpRoundtrip = {
+      ok: guestSend.banner && guestSend.sentText.includes('已加密回传') && burnRes.guestCount >= 1 && burnRes.deleted && afterBurn.includes('不存在或已焚毁'),
+      guestSend,
+      burnRes,
+    };
+  }
+  check('HA-12 E2EE 双人合盘本地房间往返、零明文存储与焚毁失效全闭环',
+    ha12CmpCreate.ok
+      && ha12CmpCreate.url.includes('#/join?room=rm_')
+      && ha12CmpCreate.url.includes('#key=')
+      && !ha12CmpCreate.hasPlainCode
+      && !ha12CmpCreate.hasKeyLeak
+      && ha12CmpRoundtrip.ok,
+    JSON.stringify({ ha12CmpCreate, ha12CmpRoundtrip }));
+
+  // E2E-19: HA-12 E2EE 乔哈里盲盒房间往返 + 错密钥 100% 拒收
+  await open('#/johari');
+  await sleep(200);
+  const ha12JCreate = await evalJson(`(async () => {
+    const det = document.querySelector('#johari-e2ee-room');
+    if (!det) return { ok: false };
+    det.open = true;
+    const createBtn = det.querySelector('.e2ee-create-btn');
+    if (createBtn) createBtn.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const url = det.querySelector('.e2ee-room__url')?.textContent?.trim() || '';
+    return { ok: Boolean(url), url };
+  })()`);
+  let ha12JCheck = { ok: false };
+  if (ha12JCreate.ok) {
+    const joinHash = ha12JCreate.url.slice(ha12JCreate.url.indexOf('#/join'));
+    const badChar = joinHash.slice(-1) === 'A' ? 'B' : 'A';
+    const tamperedHash = joinHash.slice(0, -1) + badChar;
+    await open(tamperedHash);
+    await sleep(250);
+    const badRes = await evalJson(`({
+      hasErr: !!document.querySelector('#e2ee-decrypt-error'),
+      qCount: document.querySelectorAll('.johari-q').length,
+    })`);
+    await open(joinHash);
+    await sleep(250);
+    const goodRes = await evalJson(`(async () => {
+      const qs = [...document.querySelectorAll('.johari-q')];
+      qs.forEach((card) => { card.querySelector('.johari-opt')?.click(); });
+      const submitBtn = [...document.querySelectorAll('.express-actions button')].find((b) => b.textContent.includes('揭晓四象限'));
+      if (submitBtn) submitBtn.click();
+      await new Promise((r) => setTimeout(r, 150));
+      const encBtn = document.querySelector('#e2ee-send-johari-reply');
+      if (encBtn) encBtn.click();
+      await new Promise((r) => setTimeout(r, 200));
+      return { qCount: qs.length, sent: encBtn?.textContent || '' };
+    })()`);
+    ha12JCheck = {
+      ok: badRes.hasErr && badRes.qCount === 0 && goodRes.qCount === 12 && goodRes.sent.includes('已加密投递'),
+      badRes,
+      goodRes,
+    };
+  }
+  check('HA-12 E2EE 乔哈里盲盒房间错密钥拒收与 12 题加密投递闭环正常',
+    ha12JCheck.ok,
+    JSON.stringify({ ha12JCreate, ha12JCheck }));
+
+  // E2E-20: HA-12 真实无状态 HTTP 中继往返（optional-relay/local-relay.mjs）
+  const { createLocalRelayServer } = await import('../optional-relay/local-relay.mjs');
+  const relayServer = createLocalRelayServer();
+  await new Promise((resolve) => relayServer.listen(0, '127.0.0.1', resolve));
+  const relayPort = relayServer.address().port;
+  const relayBase = `http://127.0.0.1:${relayPort}`;
+  const relayEvtStart = (browser.cdp.events || []).length;
+  let ha12HttpOk = false;
+  let ha12HttpDetail = '';
+  try {
+    await open('#/compare');
+    await sleep(180);
+    const created = await evalJson(`(async () => {
+      const det = document.querySelector('#cmp-e2ee-room');
+      det.open = true;
+      const relayIn = det.querySelector('.e2ee-room__relay-in');
+      relayIn.value = ${JSON.stringify(relayBase)};
+      det.querySelector('.e2ee-create-btn').click();
+      await new Promise((r) => setTimeout(r, 350));
+      return { url: det.querySelector('.e2ee-room__url')?.textContent?.trim() || '' };
+    })()`);
+    const relayKey = (created.url.match(/#key=([A-Za-z0-9\-_]+)/) || [])[1] || '';
+    const joinHash = created.url.includes('#/join') ? created.url.slice(created.url.indexOf('#/join')) : '';
+    if (joinHash) {
+      await open(joinHash);
+      await sleep(350);
+      const sent = await evalJson(`(async () => {
+        const btn = document.querySelector('#e2ee-send-compare-reply');
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 300));
+        return { text: btn?.textContent || '' };
+      })()`);
+      const relayReqs = (browser.cdp.events || []).slice(relayEvtStart)
+        .filter((e) => e.method === 'Network.requestWillBeSent' && (e.params?.request?.url || '').startsWith(relayBase))
+        .map((e) => e.params.request);
+      const reqLeak = relayReqs.some((r) => (
+        (relayKey && (r.url.includes(relayKey) || (r.postData || '').includes(relayKey)))
+        || /(?:HA[34]-|HA4J-|#key=)/.test(r.postData || '')
+      ));
+      const storeDump = relayServer.dumpStoreForAudit();
+      const storeLeak = (relayKey && storeDump.includes(relayKey)) || /(?:HA[34]-|HA4J-|#key=)/.test(storeDump);
+      // 清理保存的测试 relayUrl
+      await evalJson(`localStorage.removeItem('human-atlas::e2ee::relayUrl')`);
+      ha12HttpOk = sent.text.includes('已加密回传') && relayReqs.length >= 2 && !reqLeak && !storeLeak;
+      ha12HttpDetail = JSON.stringify({ reqCount: relayReqs.length, reqLeak, storeLeak, sent });
+    } else {
+      ha12HttpDetail = JSON.stringify(created);
+    }
+  } finally {
+    await new Promise((resolve) => relayServer.close(resolve));
+  }
+  check('HA-12 真实 HTTP 中继跨域 CORS 往返与请求/存储零知识断言通过', ha12HttpOk, ha12HttpDetail);
+
+  // E2E-21: 375px + lg 大字号 Wave 3C 面板零溢出 & console.error === 0 & 默认零外部请求
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+  await evalJson(`document.documentElement.setAttribute('data-font-scale', 'lg')`);
+  await open('#/compare');
+  await sleep(180);
+  const w3cMobileCmp = await evalJson(`(() => {
+    const det = document.querySelector('#cmp-e2ee-room');
+    if (det) det.open = true;
+    return { sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+  })()`);
+  await evalJson(`document.documentElement.setAttribute('data-font-scale', 'std')`);
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+  check('Wave 3C 375px + 大字号下 E2EE/常模面板零横向溢出',
+    w3cMobileCmp.sw <= w3cMobileCmp.iw + 1,
+    JSON.stringify(w3cMobileCmp));
+
+  // 默认流程外部网络请求检查（排除本机 127.0.0.1 / 可选字体 fonts.loli.net & gstatic.loli.net）
+  const extReqs = (browser.cdp.events || [])
+    .filter((e) => e.method === 'Network.requestWillBeSent')
+    .map((e) => e.params?.request?.url || '')
+    .filter((u) => /^https?:\/\//.test(u)
+      && !u.startsWith('http://127.0.0.1:')
+      && !u.startsWith('http://localhost:')
+      && !u.startsWith('https://fonts.loli.net/')
+      && !u.startsWith('https://gstatic.loli.net/'));
+  check('全程零默认外部网络请求（零出境）', extReqs.length === 0, extReqs.slice(0, 5).join(' | '));
+
+  const consoleErrs = (browser.cdp.events || [])
+    .filter((e) => e.method === 'Runtime.consoleAPICalled' && e.params?.type === 'error')
+    .map((e) => (e.params?.args || []).map((a) => a.value || a.description || '').join(' '));
+  check('全程零 console.error', consoleErrs.length === 0, consoleErrs.slice(0, 3).join(' | '));
 
   /* ============ 4.5 页面无未捕获异常 ============ */
   const errs = (browser.cdp.events || [])

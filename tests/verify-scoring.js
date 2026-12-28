@@ -8,7 +8,8 @@
 import { VOLUMES, DIMENSIONS, DIM_ORDER } from '../src/data/bundle.js';
 import {
   questionRange, getQuestionDims, scoreBudgetItem, scorePool, computeAll,
-  answerContributions, mirrorTear, TYPE_WEIGHT,
+  answerContributions, mirrorTear, extractTopValues, TYPE_WEIGHT,
+  traceDimensionEvidence,
 } from '../src/core/scoring.js';
 import { answeredCount } from '../src/core/storage.js';
 import { DIRTY_MS, readingBaseline, dirtyLimitOf as limitOf } from '../src/core/telemetry.js';
@@ -518,6 +519,87 @@ function testRegressions() {
   check('mirrorTear(def_detach) 仅对比靶向核心维（1 维而非 10 维）',
     Boolean(detachPair) && detachPair.dims.length === 1 && detachPair.dims[0] === 'def_detach',
     detachPair ? detachPair.dims.join(',') : 'missing');
+
+  // 4) extractTopValues 优先使用实时 v4_q20 作答，不被旧 state.topValues 遮蔽
+  const stTv = mkState();
+  stTv.topValues = ['wealth', 'security', 'ease'];
+  stTv.answersByVolume.vol4 = { v4_q20: { value: ['freedom', 'dignity', 'fairness'], ms: 5000 } };
+  const tvOut = extractTopValues(stTv, DATA);
+  check('extractTopValues 优先读取最新 v4_q20 实时作答而非旧 topValues',
+    JSON.stringify(tvOut) === JSON.stringify(['freedom', 'dignity', 'fairness']),
+    JSON.stringify(tvOut));
+
+  // 5) 未选满 3 项的 pyramid_top3 草稿不进入已答计数或计分池
+  const qP = allQuestions().find((x) => x.type === 'pyramid_top3');
+  const stPyrDraft = mkState();
+  stPyrDraft.answersByVolume[qP.volumeId] = {
+    [qP.id]: { value: qP.values.slice(0, 2).map((v) => v.key), draft: true, ms: 3000 },
+  };
+  check('draft 金字塔草稿不计入 answeredCount', answeredCount(stPyrDraft, qP.volumeId) === 0);
+  const resPyrDraft = scorePool(stPyrDraft, [qP], { validDimSet: VALID });
+  check('draft 金字塔草稿不污染 scorePool', Object.keys(resPyrDraft.scores).length === 0);
+}
+
+/* ------------------------------------------------------------
+   HA-1 · 原题证据溯源（覆盖全部 5 种题型 + 草稿排除 + 占比总和）
+   ------------------------------------------------------------ */
+
+function testTraceEvidence() {
+  console.log('\n[HA-1] 原题证据溯源（traceDimensionEvidence）');
+
+  const qs = allQuestions();
+  const qTypes = ['forced_choice', 'impulse_3s', 'stealth_scale', 'budget_100', 'pyramid_top3'];
+  const st = mkState();
+
+  for (const t of qTypes) {
+    const q = qs.find((x) => x.type === t);
+    check(`存在题型 ${t}`, !!q, q?.id);
+    if (!q) continue;
+    let value;
+    if (t === 'forced_choice' || t === 'impulse_3s') value = q.options[0].key;
+    else if (t === 'stealth_scale') value = 7;
+    else if (t === 'budget_100') {
+      value = {};
+      q.items.forEach((it, i) => { value[it.key] = i === 0 ? 40 : Math.floor(60 / Math.max(1, q.items.length - 1)); });
+    } else if (t === 'pyramid_top3') value = q.values.slice(0, 3).map((v) => v.key);
+    (st.answersByVolume[q.volumeId] ||= {})[q.id] = { value, ms: 3200, changes: 1 };
+    st.telemetry[q.id] = { ms: 3200, changes: 1, dirty: false };
+  }
+
+  // 对每种题型的至少一个维度做溯源检查：无 NaN、含合法方向与占比
+  let testedTypes = 0;
+  for (const t of qTypes) {
+    const q = qs.find((x) => x.type === t);
+    if (!q) continue;
+    const dims = getQuestionDims(q, VALID);
+    const targetDim = dims[0];
+    if (!targetDim) continue;
+    const rows = traceDimensionEvidence(st, DATA, targetDim, { limit: 10 });
+    const hasNan = rows.some((r) => !Number.isFinite(r.centered) || !Number.isFinite(r.dimWeight) || !Number.isFinite(r.sharePct));
+    check(`溯源 [${t}] → ${targetDim} 无 NaN`, rows.length >= 1 && !hasNan, JSON.stringify(rows[0] || {}));
+    const shareSum = rows.reduce((s, r) => s + r.sharePct, 0);
+    check(`溯源 [${t}] 全部命中权重占比总和合理 (≈100%)`, shareSum >= 98 && shareSum <= 102, `sum=${shareSum.toFixed(1)}`);
+    testedTypes += 1;
+  }
+  check('5 种题型全部完成溯源校验', testedTypes === 5, `tested=${testedTypes}`);
+
+  // 草稿题严格排除
+  const draftQ = qs.find((x) => x.type === 'budget_100' && x.items.some((it) => it.dim));
+  if (draftQ) {
+    const dId = draftQ.items.find((it) => it.dim).dim;
+    const stDraft = mkState();
+    const val = {};
+    draftQ.items.forEach((it, i) => { val[it.key] = i === 0 ? 10 : 0; });
+    stDraft.answersByVolume[draftQ.volumeId] = { [draftQ.id]: { value: val, draft: true } };
+    const rowsDraft = traceDimensionEvidence(stDraft, DATA, dId, { limit: 5 });
+    check('溯源严格排除 draft 草稿题', rowsDraft.length === 0, `got ${rowsDraft.length}`);
+  }
+
+  // computeAll() 额外导出 counts
+  const full = computeAll(st, DATA);
+  check('computeAll() 导出 counts 映射表',
+    full.counts && typeof full.counts === 'object'
+      && Object.values(full.counts).some((c) => c > 0));
 }
 
 /* ------------------------------------------------------------
@@ -536,6 +618,7 @@ testBug05();
 testBug06to08();
 testProfiles();
 testRegressions();
+testTraceEvidence();
 
 console.log('\n' + '─'.repeat(66));
 console.log(`  通过 ${pass} · 失败 ${fail}`);

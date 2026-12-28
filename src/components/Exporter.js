@@ -245,7 +245,9 @@ function drawRadar(ctx, cx, cy, R, axes, opts = {}) {
 
     ctx.font = valueFont;
     ctx.fillStyle = color;
-    ctx.fillText(String(Math.round(a.value)), x, y + dy + (sin < -0.5 ? -20 : 20));
+    if (!opts.hideValues) {
+      ctx.fillText(String(Math.round(a.value)), x, y + dy + (sin < -0.5 ? -20 : 20));
+    }
   });
 
   ctx.restore();
@@ -376,7 +378,10 @@ export async function drawPoster(report, {
   theme = 'light',
   long = false,
   nickname = '',
+  privacy = {},
 } = {}) {
+  const hideName = Boolean(privacy?.hideName);
+  const hideScores = Boolean(privacy?.hideScores);
   const padX = long ? 92 : 84;
   const { canvas, ctx, P, cw, startY } = createPosterFrame({
     width, height, theme, padX, headerY: long ? 96 : 104,
@@ -384,7 +389,7 @@ export async function drawPoster(report, {
   let y = startY;
 
   /* ---------- 署名 ---------- */
-  if (nickname) {
+  if (nickname && !hideName) {
     ctx.textAlign = 'left';
     ctx.fillStyle = P.sub;
     ctx.font = `400 24px ${FONT_SANS}`;
@@ -439,10 +444,10 @@ export async function drawPoster(report, {
   }
 
   /* ---------- 三仪表 ---------- */
-  const lightDark = computeLightDarkRatio(report);
+  const lightDark = hideScores ? '•• / ••' : computeLightDarkRatio(report);
   const gauges = [
     { label: '光暗能量比', value: lightDark, unit: '' },
-    { label: '社会面具厚度', value: Number.isFinite(report.mask?.value) ? Math.round(report.mask.value) : '—', unit: '' },
+    { label: '社会面具厚度', value: hideScores ? '••' : (Number.isFinite(report.mask?.value) ? Math.round(report.mask.value) : '—'), unit: '' },
     { label: '测评完成度', value: `${report.completed?.length ?? 0}/${report.totalVolumes ?? 16}`, unit: '卷' },
   ];
 
@@ -513,6 +518,7 @@ export async function drawPoster(report, {
       labelColor: P.sub,
       font: `400 20px ${FONT_SANS}`,
       valueFont: `400 18px ${FONT_SERIF}`,
+      hideValues: hideScores,
     });
 
     y += radarH + 8;
@@ -622,7 +628,8 @@ export async function drawPoster(report, {
     y += 40;
 
     report.cross.slice(0, 3).forEach((c) => {
-      const h = 40 + Math.min(4, measureLines(ctx, c.insight, cw - 52, `400 19px ${FONT_SANS}`)) * 30 + 34;
+      const lineCount = Math.min(4, measureLines(ctx, c.insight, cw - 52, `400 19px ${FONT_SANS}`));
+      const h = 100 + lineCount * 30 + 24;
       roundRect(ctx, padX, y, cw, h, 6);
       ctx.fillStyle = P.card;
       ctx.fill();
@@ -647,7 +654,7 @@ export async function drawPoster(report, {
         color: P.sub,
         maxLines: 4,
       });
-      y += Math.max(h, used + 20) + 14;
+      y += Math.max(h, (used - y) + 20) + 14;
     });
     y += 20;
   }
@@ -704,7 +711,7 @@ export async function drawPoster(report, {
       ctx.textAlign = 'right';
       ctx.fillStyle = P.text;
       ctx.font = `500 22px ${FONT_SERIF}`;
-      ctx.fillText(String(Math.round(r.score)), width - padX, y + 8);
+      ctx.fillText(hideScores ? '••' : String(Math.round(r.score)), width - padX, y + 8);
 
       y += 46;
     });
@@ -724,16 +731,283 @@ function computeLightDarkRatio(report) {
   if (!l.length || !d.length) return '—';
   const lm = l.reduce((a, b) => a + b, 0) / l.length;
   const dm = d.reduce((a, b) => a + b, 0) / d.length;
-  if (dm <= 1) return '99:1';
-  const ratio = Math.round((lm / dm) * 100);
-  return `${Math.round(ratio / 10) * 10}:100`;
+  const sum = lm + dm;
+  if (sum <= 0.5) return '光 50% / 暗 50%';
+  const lp = Math.round((lm / sum) * 100);
+  return `光 ${lp}% / 暗 ${100 - lp}%`;
 }
 
-export async function exportPoster(report, { long = false, theme = 'light', nickname = '' } = {}) {
+export async function exportPoster(report, { long = false, theme = 'light', nickname = '', privacy = {} } = {}) {
   const w = 1080;
   const h = long ? 2800 : 1920;
-  const canvas = await drawPoster(report, { width: w, height: h, theme, long, nickname });
+  const canvas = await drawPoster(report, { width: w, height: h, theme, long, nickname, privacy });
   return canvasToPngBlob(canvas);
+}
+
+/* ------------------------------------------------------------
+   HA-7 · 纯本地 SVG 节点光栅化（var(--x) 实值内联，防透明发黑）
+   ------------------------------------------------------------ */
+
+function inlineSvgCssVars(raw, cs) {
+  return String(raw || '').replace(/var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\)/g, (_m, name, fb) => {
+    const val = cs ? cs.getPropertyValue(name).trim() : '';
+    return val || (fb ? fb.trim() : '#6E736E');
+  });
+}
+
+function inlineSvgTree(node, cs) {
+  if (!node || node.nodeType !== 1) return;
+  const attrs = ['fill', 'stroke', 'color', 'stop-color', 'style'];
+  attrs.forEach((a) => {
+    const v = node.getAttribute?.(a);
+    if (v && v.includes('var(')) {
+      node.setAttribute(a, inlineSvgCssVars(v, cs));
+    }
+  });
+  if (node.tagName && node.tagName.toLowerCase() === 'style' && node.textContent?.includes('var(')) {
+    node.textContent = inlineSvgCssVars(node.textContent, cs);
+  }
+  for (const child of Array.from(node.children || [])) {
+    inlineSvgTree(child, cs);
+  }
+}
+
+export async function rasterizeSvgNode(svgEl, { width = 880, height = 560, bg = '' } = {}) {
+  if (!svgEl || typeof XMLSerializer === 'undefined' || typeof Image === 'undefined') return null;
+  let url = '';
+  try {
+    const clone = svgEl.cloneNode(true);
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    inlineSvgTree(clone, cs);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+
+    const vb = (clone.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const vbW = vb.length === 4 && vb[2] > 0 ? vb[2] : (svgEl.clientWidth || width);
+    const vbH = vb.length === 4 && vb[3] > 0 ? vb[3] : (svgEl.clientHeight || height);
+    const scale = Math.min(width / vbW, height / vbH);
+    const outW = Math.max(1, Math.round(vbW * scale));
+    const outH = Math.max(1, Math.round(vbH * scale));
+    clone.setAttribute('width', String(outW));
+    clone.setAttribute('height', String(outH));
+
+    if (bg) {
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', String(vb.length === 4 ? vb[0] : 0));
+      rect.setAttribute('y', String(vb.length === 4 ? vb[1] : 0));
+      rect.setAttribute('width', String(vbW));
+      rect.setAttribute('height', String(vbH));
+      rect.setAttribute('fill', bg);
+      clone.insertBefore(rect, clone.firstChild);
+    }
+
+    const xml = new XMLSerializer().serializeToString(clone);
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    url = URL.createObjectURL(blob);
+
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = (err) => reject(err);
+      im.src = url;
+    });
+    URL.revokeObjectURL(url);
+    return { img, width: outW, height: outH };
+  } catch {
+    if (url) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------
+   HA-7 · 单卷真图谱藏书票战报卡（1080 × 1920）
+   ------------------------------------------------------------ */
+
+export async function drawVolumePoster(volMeta = {}, {
+  typo = null,
+  gifts = [],
+  shadows = [],
+  scores = {},
+  dimRows = [],
+  svgEl = null,
+  width = 1080,
+  height = 1920,
+  theme = 'light',
+  nickname = '',
+  privacy = {},
+} = {}) {
+  const hideName = Boolean(privacy?.hideName);
+  const hideScores = Boolean(privacy?.hideScores);
+  const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
+    width, height, theme, padX: 84, headerY: 98,
+  });
+  let y = startY - 8;
+
+  const volNo = String(volMeta.index ?? 0).padStart(2, '0');
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText(`VOL.${volNo} · ${volMeta.subtitle || 'VOLUME REPORT'}`, padX, y);
+  ctx.letterSpacing = '0px';
+  y += 50;
+
+  if (nickname && !hideName) {
+    ctx.fillStyle = P.sub;
+    ctx.font = `400 22px ${FONT_SANS}`;
+    ctx.fillText(`— ${nickname} · 《${volMeta.title || ''}》`, padX, y);
+    y += 42;
+  }
+
+  ctx.fillStyle = P.text;
+  ctx.font = `500 54px ${FONT_SERIF}`;
+  const headline = typo?.title || volMeta.title || '单卷档案';
+  y = drawText(ctx, headline, padX, y, {
+    maxWidth: cw,
+    lineHeight: 68,
+    font: `500 52px ${FONT_SERIF}`,
+    color: P.text,
+    maxLines: 2,
+  });
+  y += 10;
+
+  if (typo?.tag) {
+    y = drawText(ctx, typo.tag, padX, y, {
+      maxWidth: cw,
+      lineHeight: 36,
+      font: `400 22px ${FONT_SANS}`,
+      color: P.sub,
+      maxLines: 2,
+    });
+  }
+  y += 26;
+
+  // 真 SVG 图谱嵌入框（光栅化失败自动降级至 Canvas 雷达）
+  const chartBoxH = 660;
+  roundRect(ctx, padX, y, cw, chartBoxH, 12);
+  ctx.fillStyle = P.card;
+  ctx.fill();
+  ctx.strokeStyle = P.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const raster = await rasterizeSvgNode(svgEl, {
+    width: cw - 60,
+    height: chartBoxH - 60,
+    bg: P.card,
+  });
+  if (raster?.img) {
+    const dx = padX + (cw - raster.width) / 2;
+    const dy = y + (chartBoxH - raster.height) / 2;
+    ctx.drawImage(raster.img, dx, dy, raster.width, raster.height);
+  } else {
+    const fallbackAxes = (dimRows || [])
+      .filter((r) => Number.isFinite(r.score))
+      .slice(0, 8)
+      .map((r) => ({ label: String(r.name || r.id).slice(0, 4), value: r.score }));
+    if (fallbackAxes.length >= 3) {
+      drawRadar(ctx, width / 2, y + chartBoxH / 2, 200, fallbackAxes, {
+        color: P.gold,
+        border: P.border,
+        labelColor: P.sub,
+        font: `400 20px ${FONT_SANS}`,
+        valueFont: `400 18px ${FONT_SERIF}`,
+        hideValues: hideScores,
+      });
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = P.faint;
+      ctx.font = `400 22px ${FONT_SANS}`;
+      ctx.fillText(`本卷已测 ${Object.values(scores || {}).filter(Number.isFinite).length} 个维度`, width / 2, y + chartBoxH / 2);
+      ctx.textAlign = 'left';
+    }
+  }
+  y += chartBoxH + 34;
+
+  // 最亮优势与阴影提醒
+  if (gifts.length) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.faint;
+    ctx.font = `400 18px ${FONT_SANS}`;
+    ctx.letterSpacing = '3px';
+    ctx.fillText('SIGNATURE GIFT · 最亮显影', padX, y);
+    ctx.letterSpacing = '0px';
+    y += 30;
+
+    gifts.slice(0, 2).forEach((g) => {
+      const cardH = 138;
+      roundRect(ctx, padX, y, cw, cardH, 8);
+      ctx.fillStyle = P.card;
+      ctx.fill();
+      ctx.strokeStyle = P.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = P.virtue;
+      ctx.fillRect(padX, y + 18, 3.5, cardH - 36);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = P.faint;
+      ctx.font = `400 17px ${FONT_SANS}`;
+      ctx.fillText(`${g.name || ''}${hideScores || !Number.isFinite(g.score) ? '' : ` · ${round(g.score, 0)} 分`}`, padX + 26, y + 36);
+
+      ctx.fillStyle = P.text;
+      ctx.font = `500 28px ${FONT_SERIF}`;
+      ctx.fillText(g.gift_title || '', padX + 26, y + 74);
+
+      drawText(ctx, g.gift_desc || '', padX + 26, y + 108, {
+        maxWidth: cw - 52, lineHeight: 28, font: `400 19px ${FONT_SANS}`, color: P.sub, maxLines: 1,
+      });
+      y += cardH + 14;
+    });
+    y += 16;
+  }
+
+  if (shadows.length && y < height - 280) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.faint;
+    ctx.font = `400 18px ${FONT_SANS}`;
+    ctx.letterSpacing = '3px';
+    ctx.fillText('SHADOW REMINDER · 阴影提醒', padX, y);
+    ctx.letterSpacing = '0px';
+    y += 30;
+
+    const s = shadows[0];
+    const cardH = 148;
+    roundRect(ctx, padX, y, cw, cardH, 8);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = P.sin;
+    ctx.fillRect(padX, y + 18, 3.5, cardH - 36);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.faint;
+    ctx.font = `400 17px ${FONT_SANS}`;
+    ctx.fillText(`${s.name || ''}${hideScores || !Number.isFinite(s.score) ? '' : ` · ${round(s.score, 0)} 分`}`, padX + 26, y + 36);
+
+    ctx.fillStyle = P.text;
+    ctx.font = `500 28px ${FONT_SERIF}`;
+    ctx.fillText(s.shadow_title || '', padX + 26, y + 74);
+
+    drawText(ctx, s.alchemy_tip || s.shadow_desc || '', padX + 26, y + 108, {
+      maxWidth: cw - 52, lineHeight: 28, font: `400 19px ${FONT_SANS}`, color: P.sub, maxLines: 1,
+    });
+  }
+
+  return finishPosterFrame(canvas, ctx, { width, height, padX, P });
+}
+
+export async function exportVolumePoster(volMeta, opts = {}) {
+  const canvas = await drawVolumePoster(volMeta, opts);
+  return canvasToPngBlob(canvas);
+}
+
+export async function downloadVolumePoster(volMeta, opts = {}) {
+  const blob = await exportVolumePoster(volMeta, opts);
+  const name = `human-atlas-${volMeta?.volume_id || 'vol'}-${Date.now()}.png`;
+  downloadBlob(name, blob);
+  return name;
 }
 
 /* ------------------------------------------------------------
@@ -747,7 +1021,10 @@ export async function drawDualStatePoster(report, {
   nickname = '',
   sandbox = null,
   dimMap = {},
+  privacy = {},
 } = {}) {
+  const hideName = Boolean(privacy?.hideName);
+  const hideScores = Boolean(privacy?.hideScores);
   const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
     width, height, theme, padX: 84, headerY: 98,
   });
@@ -762,7 +1039,7 @@ export async function drawDualStatePoster(report, {
   y += 54;
 
   const arch = report?.archetype?.best;
-  const headline = arch?.name || (nickname ? `${nickname} 的双态图谱` : '顺境与高压双态');
+  const headline = arch?.name || (nickname && !hideName ? `${nickname} 的双态图谱` : '顺境与高压双态');
   ctx.fillStyle = P.text;
   ctx.font = `500 56px ${FONT_SERIF}`;
   ctx.fillText(headline, padX, y);
@@ -771,7 +1048,7 @@ export async function drawDualStatePoster(report, {
   ctx.fillStyle = P.sub;
   ctx.font = `400 22px ${FONT_SANS}`;
   ctx.fillText(
-    `${nickname ? `${nickname} · ` : ''}${arch?.psych_tag || '同一个性格在高能量与低电量下的两张面孔'}`,
+    `${nickname && !hideName ? `${nickname} · ` : ''}${arch?.psych_tag || '同一个性格在高能量与低电量下的两张面孔'}`,
     padX, y,
   );
   y += 42;
@@ -929,7 +1206,9 @@ export async function drawDualStatePoster(report, {
       ctx.textAlign = 'right';
       ctx.fillStyle = tone;
       ctx.font = `500 21px ${FONT_SERIF}`;
-      const numText = valid ? `${Math.round(base)} → ${Math.round(dep)} (${isUp ? '+' : ''}${round(item.delta, 0)})` : `${isUp ? '+' : ''}${round(item.delta, 0)}`;
+      const numText = hideScores
+        ? (isUp ? '↑ 显著抬升' : '↓ 显著回落')
+        : (valid ? `${Math.round(base)} → ${Math.round(dep)} (${isUp ? '+' : ''}${round(item.delta, 0)})` : `${isUp ? '+' : ''}${round(item.delta, 0)}`);
       ctx.fillText(numText, padX + cw - 22, y + 38);
 
       y += 74;
@@ -966,16 +1245,21 @@ export async function drawComparePoster(payload, {
   width = 1080,
   height = 1720,
   theme = 'light',
+  privacy = {},
 } = {}) {
+  const hideName = Boolean(privacy?.hideName);
+  const hideScores = Boolean(privacy?.hideScores);
   const {
     res = {},
     eco = { list: [] },
-    nameA = '我',
-    nameB = '对方',
+    nameA: rawA = '我',
+    nameB: rawB = '对方',
     projectionDiffs = null,
     dimMap = {},
     isProjection = false,
   } = payload || {};
+  const nameA = hideName ? 'A 方' : rawA;
+  const nameB = hideName ? 'B 方' : rawB;
 
   const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
     width, height, theme, padX: 84, headerY: 96,
@@ -1035,7 +1319,7 @@ export async function drawComparePoster(payload, {
   ctx.textAlign = 'center';
   ctx.fillStyle = P.text;
   ctx.font = `500 52px ${FONT_SERIF}`;
-  ctx.fillText(Number.isFinite(res.overall) ? `${Math.round(res.overall)}` : '—', scoreX, scoreY + 12);
+  ctx.fillText(hideScores ? '••' : (Number.isFinite(res.overall) ? `${Math.round(res.overall)}` : '—'), scoreX, scoreY + 12);
   ctx.fillStyle = P.faint;
   ctx.font = `400 17px ${FONT_SANS}`;
   ctx.fillText('契合度 %', scoreX, scoreY + 42);
@@ -1117,7 +1401,7 @@ export async function drawComparePoster(payload, {
       ctx.textAlign = 'right';
       ctx.fillStyle = barTone;
       ctx.font = `500 20px ${FONT_SERIF}`;
-      ctx.fillText(`猜${Math.round(d.a)} / 真${Math.round(d.b)} · ${tag}`, padX + cw - 20, y + 39);
+      ctx.fillText(hideScores ? tag : `猜${Math.round(d.a)} / 真${Math.round(d.b)} · ${tag}`, padX + cw - 20, y + 39);
 
       y += 74;
     });
@@ -1164,7 +1448,7 @@ export async function drawComparePoster(payload, {
       ctx.textAlign = 'right';
       ctx.fillStyle = best ? P.gold : P.text;
       ctx.font = `500 24px ${FONT_SERIF}`;
-      ctx.fillText(String(Math.round(r.value)), padX + cw - 20, y + (rowH / 2 + 8));
+      ctx.fillText(hideScores ? '••' : String(Math.round(r.value)), padX + cw - 20, y + (rowH / 2 + 8));
 
       y += rowH + 10;
     });
@@ -1859,10 +2143,179 @@ export async function downloadSquadPoster(payload, opts = {}) {
 }
 
 /* ------------------------------------------------------------
+   战报卡 6：时间胶囊跨期演化战报（1080 × 1620）
+   ------------------------------------------------------------ */
+
+export async function drawCapsulePoster(payload, {
+  width = 1080,
+  height = 1620,
+  theme = 'light',
+} = {}) {
+  const {
+    nickname = '',
+    past = {},
+    now = {},
+    diff = { top5: [], meanShift: null, verdict: '', rows: [] },
+  } = payload || {};
+
+  const { canvas, ctx, P, cw, padX, startY } = createPosterFrame({
+    width, height, theme, padX: 84, headerY: 96,
+  });
+  let y = startY - 12;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText('TIME CAPSULE · 跨期演化档案战报', padX, y);
+  ctx.letterSpacing = '0px';
+  y += 50;
+
+  ctx.fillStyle = P.text;
+  ctx.font = `500 50px ${FONT_SERIF}`;
+  ctx.fillText(`${past.tag || past.stamp || '过去'}  →  ${now.tag || now.stamp || '此刻'}`, padX, y);
+  y += 38;
+
+  ctx.fillStyle = P.sub;
+  ctx.font = `400 20px ${FONT_SANS}`;
+  ctx.fillText(
+    `${nickname ? `${nickname} · ` : ''}重叠 ${(diff.rows || []).length} 维 · 整体均值漂移 ${Number.isFinite(diff.meanShift) ? `${diff.meanShift > 0 ? '+' : ''}${diff.meanShift}` : '—'}`,
+    padX, y,
+  );
+  y += 42;
+
+  /* ---------- 原型迁徙与面具对照卡 ---------- */
+  const heroH = 200;
+  roundRect(ctx, padX, y, cw, heroH, 10);
+  ctx.fillStyle = P.card;
+  ctx.fill();
+  ctx.strokeStyle = P.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const colW = (cw - 60) / 2;
+  ctx.fillStyle = P.faint;
+  ctx.font = `400 17px ${FONT_SANS}`;
+  ctx.fillText(`PAST · ${past.stamp || ''}`, padX + 28, y + 40);
+  ctx.fillStyle = P.text;
+  ctx.font = `500 30px ${FONT_SERIF}`;
+  ctx.fillText(past.archetype || '过往快照', padX + 28, y + 92);
+  ctx.fillStyle = P.sub;
+  ctx.font = `400 19px ${FONT_SANS}`;
+  ctx.fillText(`面具厚度 ${Number.isFinite(past.maskIndex) ? Math.round(past.maskIndex) : '—'} · ${past.completedCount ?? '—'} 卷`, padX + 28, y + 138);
+
+  const rx = padX + cw / 2 + 20;
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 17px ${FONT_SANS}`;
+  ctx.fillText(`NOW · ${now.stamp || '此刻'}`, rx, y + 40);
+  ctx.fillStyle = P.text;
+  ctx.font = `500 30px ${FONT_SERIF}`;
+  ctx.fillText(now.archetype || '此刻档案', rx, y + 92);
+  ctx.fillStyle = P.sub;
+  ctx.font = `400 19px ${FONT_SANS}`;
+  ctx.fillText(`面具厚度 ${Number.isFinite(now.maskIndex) ? Math.round(now.maskIndex) : '—'} · ${now.completedCount ?? '—'} 卷`, rx, y + 138);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.gold;
+  ctx.font = `400 34px ${FONT_SERIF}`;
+  ctx.fillText('→', padX + cw / 2 - 4, y + 96);
+  ctx.textAlign = 'left';
+  void colW;
+
+  y += heroH + 34;
+
+  /* ---------- Top 5 漂移条 ---------- */
+  ctx.fillStyle = P.faint;
+  ctx.font = `400 18px ${FONT_SANS}`;
+  ctx.letterSpacing = '3px';
+  ctx.fillText('TOP DRIFT · 变化最剧烈的五条心理轴', padX, y);
+  ctx.letterSpacing = '0px';
+  y += 30;
+
+  (diff.top5 || []).slice(0, 5).forEach((r) => {
+    const rowH = 82;
+    roundRect(ctx, padX, y, cw, rowH, 8);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const isUp = r.delta > 0;
+    const tone = r.delta === 0 ? P.faint : isUp ? P.gold : P.virtue;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.text;
+    ctx.font = `500 22px ${FONT_SERIF}`;
+    ctx.fillText(r.name || r.id, padX + 24, y + 48);
+
+    const tx = padX + 320;
+    const tw = 310;
+    const ty = y + 41;
+    ctx.fillStyle = P.border;
+    ctx.fillRect(tx, ty - 2, tw, 4);
+    const px = tx + (Math.max(0, Math.min(100, Number(r.past) || 0)) / 100) * tw;
+    const nx = tx + (Math.max(0, Math.min(100, Number(r.now) || 0)) / 100) * tw;
+    ctx.fillStyle = tone;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(Math.min(px, nx), ty - 3, Math.max(4, Math.abs(nx - px)), 6);
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(px, ty, 5.5, 0, Math.PI * 2); ctx.fillStyle = P.faint; ctx.fill();
+    ctx.beginPath(); ctx.arc(nx, ty, 7.5, 0, Math.PI * 2); ctx.fillStyle = tone; ctx.fill();
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = tone;
+    ctx.font = `500 22px ${FONT_SERIF}`;
+    ctx.fillText(`${Math.round(r.past)} → ${Math.round(r.now)} (${r.delta > 0 ? '+' : ''}${r.delta})`, padX + cw - 24, y + 48);
+    y += rowH + 14;
+  });
+
+  y += 20;
+  /* ---------- 演化结语 ---------- */
+  const remainH = height - 140 - y;
+  if (remainH >= 150) {
+    roundRect(ctx, padX, y, cw, Math.min(260, remainH), 10);
+    ctx.fillStyle = P.card;
+    ctx.fill();
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.gold;
+    ctx.font = `500 18px ${FONT_SANS}`;
+    ctx.letterSpacing = '2px';
+    ctx.fillText('EVOLUTION NOTE · 演化结语', padX + 26, y + 42);
+    ctx.letterSpacing = '0px';
+    drawText(ctx, diff.verdict || '每次封存，都是一份诚实的时间坐标。', padX + 26, y + 86, {
+      maxWidth: cw - 52,
+      lineHeight: 38,
+      font: `400 22px ${FONT_SERIF}`,
+      color: P.text,
+      maxLines: 4,
+    });
+  }
+
+  return finishPosterFrame(canvas, ctx, { width, height, padX, P });
+}
+
+export async function exportCapsulePoster(payload, opts = {}) {
+  const canvas = await drawCapsulePoster(payload, opts);
+  return canvasToPngBlob(canvas);
+}
+
+export async function downloadCapsulePoster(payload, opts = {}) {
+  const blob = await exportCapsulePoster(payload, opts);
+  const name = `human-atlas-capsule-${Date.now()}.png`;
+  downloadBlob(name, blob);
+  return name;
+}
+
+/* ------------------------------------------------------------
    Markdown
    ------------------------------------------------------------ */
 
-export function buildMarkdown(report, { nickname = '' } = {}) {
+export function buildMarkdown(report, { nickname = '', experiments = [], timeline = [], notes = {}, volumes = {}, crossRules = [] } = {}) {
   const L = [];
   const arch = report.archetype?.best;
   const date = formatDate(Date.now());
@@ -1991,6 +2444,54 @@ export function buildMarkdown(report, { nickname = '' } = {}) {
     L.push('');
   }
 
+  if (Array.isArray(experiments) && experiments.length) {
+    L.push('## 我的炼金微实验');
+    L.push('');
+    const stMap = { active: '进行中', kept: '有效 ✓', revised: '踩坑重写' };
+    experiments.forEach((ex, i) => {
+      L.push(`${i + 1}. **[${stMap[ex.status] || '进行中'}] ${ex.title}**（来源：${ex.source || '报告'}）`);
+      L.push(`   - 行动：${ex.tip}`);
+      if (ex.note) L.push(`   - 观察笔记：${ex.note}`);
+    });
+    L.push('');
+  }
+
+  if (Array.isArray(timeline) && timeline.length) {
+    L.push('## 时间胶囊快照摘要');
+    L.push('');
+    L.push('| 标签 | 年月 | 完成卷数 | 面具厚度 | 主原型 |');
+    L.push('| --- | --- | --- | --- | --- |');
+    timeline.forEach((t) => {
+      L.push(`| ${t.tag || '—'} | ${t.stamp || '—'} | ${t.completedCount ?? '—'} | ${Number.isFinite(t.maskIndex) ? Math.round(t.maskIndex) : '—'} | ${t.archetype || '—'} |`);
+    });
+    L.push('');
+  }
+
+  const noteEntries = notes && typeof notes === 'object'
+    ? Object.entries(notes).filter(([, v]) => typeof v === 'string' && v.trim())
+    : [];
+  if (noteEntries.length) {
+    L.push('## 馆员私人手记');
+    L.push('');
+    noteEntries.forEach(([key, val]) => {
+      let heading = key;
+      if (key.startsWith('vol:')) {
+        const vid = key.slice(4);
+        const vMeta = volumes?.[vid];
+        heading = vMeta ? `Vol.${vMeta.index}《${vMeta.title}》` : vid;
+      } else if (key.startsWith('rule:')) {
+        const rid = key.slice(5);
+        const rMeta = (crossRules || []).find((r) => r.id === rid)
+          || (report.cross || []).find((r) => r.id === rid);
+        heading = rMeta ? `跨卷规则 · ${rMeta.title}（${rid}）` : rid;
+      }
+      L.push(`### ${heading}`);
+      L.push('');
+      L.push(val.trim());
+      L.push('');
+    });
+  }
+
   L.push('---');
   L.push('');
   L.push('*本报告由 The Human Atlas 于本地浏览器生成。所有原始作答均未离开你的设备。*');
@@ -2002,8 +2503,8 @@ export function buildMarkdown(report, { nickname = '' } = {}) {
    导出动作
    ------------------------------------------------------------ */
 
-export async function downloadPoster(report, { long = false, theme = 'light', nickname = '' } = {}) {
-  const blob = await exportPoster(report, { long, theme, nickname });
+export async function downloadPoster(report, { long = false, theme = 'light', nickname = '', privacy = {} } = {}) {
+  const blob = await exportPoster(report, { long, theme, nickname, privacy });
   const name = `human-atlas-${long ? 'full' : 'card'}-${Date.now()}.png`;
   downloadBlob(name, blob);
   return name;
